@@ -13,7 +13,11 @@ import pytest
 from flask import Flask
 from flask_socketio import SocketIO
 
-from pikaraoke.lib.phone_mic_manager import MicStatus, PhoneMicManager
+from pikaraoke.lib.phone_mic_manager import (
+    SAMPLES_PER_FRAME,
+    MicStatus,
+    PhoneMicManager,
+)
 from pikaraoke.routes.socket_events import setup_socket_events
 from tests.conftest import StubAdminAuth
 
@@ -36,7 +40,7 @@ class FakeMixer:
 
 
 def frame(value=1000):
-    return struct.pack("<320h", *([value] * 320))
+    return struct.pack(f"<{SAMPLES_PER_FRAME}h", *([value] * SAMPLES_PER_FRAME))
 
 
 def make_app(admin: bool):
@@ -142,11 +146,23 @@ def test_a_non_owner_cannot_touch_another_phone():
     intruder.emit("phone_mic_disable")
     intruder.emit("phone_mic_set_display_name", {"name": "Hacked"})
     intruder.emit("phone_mic_set_noise_cancellation", {"enabled": False})
+    intruder.emit("phone_mic_set_sensitivity", {"sensitivity": 10})
 
     roster = manager.roster()
     assert len(roster) == 1
     assert roster[0].display_name == "Alice"
     assert roster[0].noise_cancellation is True
+    assert roster[0].sensitivity == 100
+
+
+def test_owner_can_set_sensitivity():
+    app, socketio, manager = make_app(admin=True)
+    owner = socketio.test_client(app)
+
+    owner.emit("phone_mic_enable", {"display_name": "Alice"})
+    owner.emit("phone_mic_set_sensitivity", {"sensitivity": 150})
+
+    assert manager.roster()[0].sensitivity == 150
 
 
 def test_binary_hot_path_emits_nothing_back_in_steady_state():

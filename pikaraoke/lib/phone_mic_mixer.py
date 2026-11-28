@@ -1,8 +1,8 @@
 """Host-side output engine for phone microphone streaming.
 
-Network PCM frames arrive on the Socket.IO layer at 16 kHz mono s16le. This
+Network PCM frames arrive on the Socket.IO layer at 44.1 kHz mono s16le. This
 module owns the single shared output stream that mixes every attached phone mic
-into the host audio output (the display speakers) at 48 kHz stereo, alongside
+into the host audio output (the display speakers) at 44.1 kHz stereo, alongside
 the song playback produced by the splash browser.
 
 The mixer runs on a real OS thread - never a gevent greenlet - because the
@@ -24,12 +24,12 @@ from gevent.timeout import Timeout
 from pikaraoke.lib.get_platform import is_linux
 from pikaraoke.lib.phone_mic_manager import MicStatus, PhoneMicStream, native_lock
 
-# Wire format of an incoming frame: 20 ms of 16 kHz mono s16le audio.
-SAMPLE_RATE_IN = 16000
-SAMPLE_RATE_OUT = 48000
+# Wire format of an incoming frame: 20 ms of 44.1 kHz mono s16le audio.
+SAMPLE_RATE_IN = 44100
+SAMPLE_RATE_OUT = 44100
 FRAME_MS = 20
-SAMPLES_PER_FRAME_IN = SAMPLE_RATE_IN * FRAME_MS // 1000  # 320
-SAMPLES_PER_TICK_OUT = SAMPLE_RATE_OUT * FRAME_MS // 1000  # 960
+SAMPLES_PER_FRAME_IN = SAMPLE_RATE_IN * FRAME_MS // 1000  # 882
+SAMPLES_PER_TICK_OUT = SAMPLE_RATE_OUT * FRAME_MS // 1000  # 882
 CHANNELS_OUT = 2
 
 # Jitter and drift control: a stream prebuffers before it starts playing, then
@@ -258,7 +258,7 @@ class PhoneMicMixer:
             if not samples_in:
                 continue
             resampled = resample_linear(samples_in, SAMPLES_PER_TICK_OUT)
-            gain = stream.volume / 100.0
+            gain = stream.volume * stream.sensitivity / 10000.0
             for i, sample in enumerate(resampled):
                 accumulator[i] += int(sample * gain)
 

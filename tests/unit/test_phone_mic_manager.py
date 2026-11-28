@@ -12,8 +12,10 @@ import pytest
 from pikaraoke.lib.phone_mic_manager import (
     CONNECTING_TIMEOUT_S,
     INTERRUPTED_GRACE_S,
+    MAX_FRAME_BYTES,
     MAX_NAME_LENGTH,
     MAX_STREAMS,
+    SAMPLES_PER_FRAME,
     MicRingBuffer,
     MicStatus,
     PhoneMicManager,
@@ -76,7 +78,7 @@ def env():
 
 
 def frame(value=1000):
-    return struct.pack("<320h", *([value] * 320))
+    return struct.pack(f"<{SAMPLES_PER_FRAME}h", *([value] * SAMPLES_PER_FRAME))
 
 
 def test_enable_starts_mixer(env):
@@ -94,6 +96,7 @@ def test_enable_creates_connecting_stream(env):
     assert stream.mic_id in mixer.attached
     assert manager.roster()[0].display_name == "Alice"
     assert io.events("phone_mic_state")[-1]["status"] == "connecting"
+    assert io.events("phone_mic_state")[-1]["sensitivity"] == 100
     assert io.events("phone_mic_roster")[-1][0]["mic_id"] == stream.mic_id
 
 
@@ -155,7 +158,7 @@ def test_oversized_frame_is_dropped(env):
     manager, *_ = env
     stream = manager.enable("s1", "Alice")
 
-    manager.ingest_audio("s1", b"\x00" * 4000)
+    manager.ingest_audio("s1", b"\x00" * (MAX_FRAME_BYTES + 1))
 
     assert stream.status == MicStatus.CONNECTING
 
@@ -180,6 +183,28 @@ def test_owner_updates_noise_cancellation_and_name(env):
 
     assert stream.noise_cancellation is False
     assert stream.display_name == "Kitchen"
+
+
+def test_owner_sets_sensitivity(env):
+    manager, *_ = env
+    stream = manager.enable("s1", "Alice")
+
+    manager.set_sensitivity("s1", 150)
+    assert stream.sensitivity == 150
+    assert manager.roster()[0].sensitivity == 150
+    manager.set_sensitivity("s1", 999)
+    assert stream.sensitivity == 200
+    manager.set_sensitivity("s1", -10)
+    assert stream.sensitivity == 0
+
+
+def test_non_owner_cannot_set_sensitivity(env):
+    manager, *_ = env
+    stream = manager.enable("s1", "Alice")
+
+    manager.set_sensitivity("intruder", 10)
+
+    assert stream.sensitivity == 100
 
 
 def test_admin_mute_and_unmute(env):
@@ -304,10 +329,10 @@ def test_stop_clears_roster_and_stops_mixer(env):
 
 def test_buffered_samples_counts_partial_frames():
     buffer = MicRingBuffer()
-    buffer.push(struct.pack("<320h", *([1] * 320)))
+    buffer.push(frame(1))
 
-    assert buffer.buffered_samples() == 320
+    assert buffer.buffered_samples() == SAMPLES_PER_FRAME
 
     buffer.pop_samples(100)
 
-    assert buffer.buffered_samples() == 220
+    assert buffer.buffered_samples() == SAMPLES_PER_FRAME - 100

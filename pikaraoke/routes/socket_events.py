@@ -384,6 +384,17 @@ def setup_socket_events(socketio):
         except Exception as error:
             logging.error("phone_mic_set_display_name failed: %s", error)
 
+    @open_to_room("phone_mic_set_sensitivity")
+    def handle_phone_mic_set_sensitivity(data: dict | None = None) -> None:
+        """The owning phone sets its own mic's input sensitivity."""
+        try:
+            payload = data or {}
+            get_karaoke_instance().phone_mic_manager.set_sensitivity(
+                request.sid, payload.get("sensitivity", 100)
+            )
+        except Exception as error:
+            logging.error("phone_mic_set_sensitivity failed: %s", error)
+
     @host_only("phone_mic_admin_mute")
     def handle_phone_mic_admin_mute(data: dict | None = None) -> None:
         """Host silences one phone mic by mic_id."""

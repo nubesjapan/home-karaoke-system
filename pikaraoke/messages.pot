@@ -818,6 +818,11 @@ msgstr ""
 msgid "Noise cancellation"
 msgstr ""
 
+#. Slider label for the phone microphone input gain, in percent.
+#: templates/base.html:985
+msgid "Sensitivity"
+msgstr ""
+
 #. Error shown when the browser blocks microphone access.
 #: templates/base.html:139
 msgid "Microphone blocked — allow mic access in your browser settings to sing"

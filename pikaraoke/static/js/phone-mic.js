@@ -13,6 +13,11 @@
 const PHONE_MIC_FRAME_START_DELAY_MS = 300;
 const PHONE_MIC_MAX_NAME = 30;
 
+// The wire format: 44.1 kHz mono s16le, the standard karaoke mic rate, framed
+// into 20 ms chunks (882 samples, 1764 bytes).
+const PHONE_MIC_SAMPLE_RATE = 44100;
+const PHONE_MIC_FRAME_SAMPLES = Math.round(PHONE_MIC_SAMPLE_RATE * 0.02);
+
 // The user-facing failures the spec pins down word for word. A page may supply
 // translations with the same keys; these are the English defaults.
 const PHONE_MIC_MESSAGES = {
@@ -227,14 +232,14 @@ function createBrowserCapture(options = {}) {
       }
       track = tracks[0];
       const AudioContextCtor = win.AudioContext || win.webkitAudioContext;
-      context = new AudioContextCtor({ sampleRate: 16000 });
+      context = new AudioContextCtor({ sampleRate: PHONE_MIC_SAMPLE_RATE });
       await context.audioWorklet.addModule(workletUrl);
       source = context.createMediaStreamSource(stream);
       node = new win.AudioWorkletNode(context, "phone-mic-frame", {
         numberOfInputs: 1,
         numberOfOutputs: 0,
         channelCount: 1,
-        processorOptions: { frameSamples: 320 },
+        processorOptions: { frameSamples: PHONE_MIC_FRAME_SAMPLES },
       });
       node.port.onmessage = (event) => onFrame(event.data);
       source.connect(node);
@@ -278,6 +283,7 @@ class PhoneMicClient {
     this.status = "off";
     this.micId = null;
     this.volume = 100;
+    this.sensitivity = 100;
     this.error = null;
     this.message = null;
     this.notice = null;
@@ -322,6 +328,7 @@ class PhoneMicClient {
       displayName: this.displayName,
       noiseCancellation: this.noiseCancellation,
       volume: this.volume,
+      sensitivity: this.sensitivity,
       error: this.error,
       message: this.message,
       notice: this.notice,
@@ -475,6 +482,9 @@ class PhoneMicClient {
     if (typeof state.volume === "number") {
       this.volume = state.volume;
     }
+    if (typeof state.sensitivity === "number") {
+      this.sensitivity = state.sensitivity;
+    }
 
     const status = state.status || this.status;
     this.status = status;
@@ -570,6 +580,22 @@ class PhoneMicClient {
       socket.connected !== false
     ) {
       socket.emit("phone_mic_set_display_name", { name: trimmed });
+    }
+    this.emitUpdate();
+    return this.view();
+  }
+
+  setSensitivity(value) {
+    const sensitivity = Math.max(0, Math.min(200, Math.round(Number(value) || 0)));
+    this.sensitivity = sensitivity;
+    const socket = this.getSocket();
+    if (
+      this.status !== "off" &&
+      socket &&
+      typeof socket.emit === "function" &&
+      socket.connected !== false
+    ) {
+      socket.emit("phone_mic_set_sensitivity", { sensitivity });
     }
     this.emitUpdate();
     return this.view();

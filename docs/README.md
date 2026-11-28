@@ -109,7 +109,7 @@ pikaraoke --enable-phone-mic --enable-https
 - `--enable-https` serves PiKaraoke over HTTPS with a self-signed certificate, generated automatically into the data directory on first run (via the `cryptography` package, or the `openssl` binary) and reused on later starts. On each phone, accept the browser's certificate warning once.
 - `--ssl-certfile` / `--ssl-keyfile` point to your own PEM certificate and key instead of the auto-generated pair. Provide both or neither.
 
-The host opens Settings, then Playback and audio, to see the connected phone microphones, mute or unmute each one, and set its output volume. Noise cancellation is applied in the phone's browser. These flags are not saved to the config file.
+The host opens Settings, then Playback and audio, to see the connected phone microphones, mute or unmute each one, and set its output volume. Noise cancellation is applied in the phone's browser, and each singer can set their own mic sensitivity (input gain) in the phone dialog - lowering it reduces echo when the mic picks up the speakers. These flags are not saved to the config file.
 
 To upgrade to the latest version of pikaraoke, run:
 

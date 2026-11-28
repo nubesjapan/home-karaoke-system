@@ -44,6 +44,7 @@ PUBLIC_EVENTS = [
     ("phone_mic_audio", (b"\x00\x00",)),
     ("phone_mic_set_noise_cancellation", ({"enabled": True},)),
     ("phone_mic_set_display_name", ({"name": "Kitchen"},)),
+    ("phone_mic_set_sensitivity", ({"sensitivity": 100},)),
 ]
 
 

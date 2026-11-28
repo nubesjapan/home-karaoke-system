@@ -127,7 +127,7 @@ describe("enable", () => {
   it("streams framed audio once the websocket is in place", async () => {
     const { client, socket, capture } = makeClient({ displayName: "Alice" });
     await client.enable();
-    const frame = new ArrayBuffer(640);
+    const frame = new ArrayBuffer(1764);
     capture.deliverFrame(frame);
     expect(socket.countEmits("phone_mic_audio")).toBe(1);
     expect(socket.lastEmit("phone_mic_audio")[0]).toBe(frame);
@@ -142,6 +142,7 @@ describe("enable", () => {
       display_name: "Alice",
       noise_cancellation: true,
       volume: 100,
+      sensitivity: 100,
       error: null,
     });
     expect(client.status).toBe("live");
@@ -299,6 +300,34 @@ describe("display name", () => {
   });
 });
 
+describe("sensitivity", () => {
+  it("tracks the server value and sends changes while live", async () => {
+    const { client, socket } = makeClient({ displayName: "Alice" });
+    await client.enable();
+    socket.fire("phone_mic_state", { status: "live", mic_id: "mic-1", sensitivity: 60 });
+    expect(client.sensitivity).toBe(60);
+
+    client.setSensitivity(150);
+
+    expect(client.sensitivity).toBe(150);
+    expect(socket.lastEmit("phone_mic_set_sensitivity")[0]).toEqual({ sensitivity: 150 });
+  });
+
+  it("clamps out-of-range values", () => {
+    const { client } = makeClient({ displayName: "Alice" });
+    client.setSensitivity(999);
+    expect(client.sensitivity).toBe(200);
+    client.setSensitivity(-5);
+    expect(client.sensitivity).toBe(0);
+  });
+
+  it("does not send anything while off", () => {
+    const { client, socket } = makeClient({ displayName: "Alice" });
+    client.setSensitivity(120);
+    expect(socket.countEmits("phone_mic_set_sensitivity")).toBe(0);
+  });
+});
+
 describe("disable", () => {
   it("stops capture, clears the mic id and tells the server", async () => {
     const { client, socket, capture } = makeClient({ displayName: "Alice" });
@@ -336,7 +365,7 @@ describe("update events", () => {
   });
 });
 
-function loadWorklet(sampleRate = 16000) {
+  function loadWorklet(sampleRate = 44100) {
   const code = readFileSync(PHONE_MIC_WORKLET_JS, "utf8");
   const posted = [];
   let Processor = null;
@@ -383,13 +412,17 @@ describe("createBrowserCapture", () => {
         },
       },
     };
+    let contextOptions = null;
+    let nodeOptions = null;
     const win = {
-      AudioContext: function AudioContext() {
+      AudioContext: function AudioContext(options) {
+        contextOptions = options;
         this.audioWorklet = { addModule: () => Promise.resolve() };
         this.createMediaStreamSource = () => ({ connect() {} });
         this.close = () => {};
       },
-      AudioWorkletNode: function AudioWorkletNode() {
+      AudioWorkletNode: function AudioWorkletNode(context, name, options) {
+        nodeOptions = options;
         return { port: {} };
       },
     };
@@ -406,6 +439,8 @@ describe("createBrowserCapture", () => {
     expect(asked.audio.autoGainControl).toBe(false);
     expect(asked.audio.noiseSuppression).toBe(true);
     expect(asked.audio.channelCount).toBe(1);
+    expect(contextOptions.sampleRate).toBe(44100);
+    expect(nodeOptions.processorOptions.frameSamples).toBe(882);
   });
 });
 
@@ -416,14 +451,14 @@ describe("phone-mic-worklet", () => {
     expect(Processor.registeredName).toBe("phone-mic-frame");
   });
 
-  it("accumulates 20 ms into one 320-sample int16 frame at 16 kHz", () => {
-    const { Processor, posted } = loadWorklet(16000);
+  it("accumulates 20 ms into one 882-sample int16 frame at 44.1 kHz", () => {
+    const { Processor, posted } = loadWorklet(44100);
     const processor = new Processor();
-    processor.process(constantChunk(0.5, 200));
+    processor.process(constantChunk(0.5, 500));
     expect(posted.length).toBe(0);
-    processor.process(constantChunk(0.5, 120));
+    processor.process(constantChunk(0.5, 382));
     expect(posted.length).toBe(1);
-    expect(posted[0].length).toBe(320);
+    expect(posted[0].length).toBe(882);
     expect(posted[0][0]).toBe(16383);
   });
 
@@ -436,9 +471,9 @@ describe("phone-mic-worklet", () => {
   });
 
   it("clips and converts to signed 16-bit", () => {
-    const { Processor, posted } = loadWorklet(16000);
+    const { Processor, posted } = loadWorklet(44100);
     const processor = new Processor();
-    const channel = new Float32Array(320);
+    const channel = new Float32Array(882);
     channel[0] = -1;
     channel[1] = 1;
     channel[2] = 2;

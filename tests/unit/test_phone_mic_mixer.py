@@ -67,13 +67,14 @@ class BlockingOutput(PhoneMicOutput):
         self.closed = True
 
 
-def make_stream(mic_id="mic", volume=100, status=MicStatus.LIVE, samples=None):
+def make_stream(mic_id="mic", volume=100, sensitivity=100, status=MicStatus.LIVE, samples=None):
     stream = PhoneMicStream(
         mic_id=mic_id,
         sid=f"sid-{mic_id}",
         display_name=mic_id,
         status=status,
         volume=volume,
+        sensitivity=sensitivity,
     )
     if samples is not None:
         # Four frames = 80 ms, past the 60 ms prebuffer, so one tick consumes.
@@ -84,6 +85,10 @@ def make_stream(mic_id="mic", volume=100, status=MicStatus.LIVE, samples=None):
 
 def constant(value, count=SAMPLES_PER_FRAME_IN):
     return [value] * count
+
+
+def frame(value=1000):
+    return struct.pack(f"<{SAMPLES_PER_FRAME_IN}h", *([value] * SAMPLES_PER_FRAME_IN))
 
 
 def unpack(pcm):
@@ -136,14 +141,14 @@ def test_stream_waits_for_the_prebuffer():
     mixer = PhoneMicMixer(output=FakeOutput())
     stream = make_stream("a")
     mixer.attach(stream)
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
+    stream.buffer.push(frame(1000))
+    stream.buffer.push(frame(1000))
 
     # 40 ms buffered is under the 60 ms prebuffer: silence this tick.
     assert set(unpack(mixer.mix_once())) == {0}
 
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
+    stream.buffer.push(frame(1000))
+    stream.buffer.push(frame(1000))
 
     assert set(unpack(mixer.mix_once())) == {1000}
 
@@ -152,14 +157,14 @@ def test_overfull_buffer_is_drained_faster():
     mixer = PhoneMicMixer(output=FakeOutput())
     stream = make_stream("a")
     for index in range(30):
-        stream.buffer.push(struct.pack("<320h", *([index] * 320)))
+        stream.buffer.push(frame(index))
     mixer.attach(stream)
 
     mixer.mix_once()
 
     # 500 ms buffered vs a 100 ms target saturates the +3% drift clamp:
-    # round(320 * 1.03) = 330 samples consumed of the 8000 buffered.
-    assert stream.buffer.buffered_samples() == 8000 - 330
+    # round(882 * 1.03) = 908 samples consumed of the 22050 buffered.
+    assert stream.buffer.buffered_samples() == 22050 - 908
 
 
 def test_underrun_re_arms_the_prebuffer():
@@ -171,12 +176,12 @@ def test_underrun_re_arms_the_prebuffer():
         mixer.mix_once()
 
     # A short Wi-Fi burst stays silent until the prebuffer refills.
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
+    stream.buffer.push(frame(1000))
+    stream.buffer.push(frame(1000))
     assert set(unpack(mixer.mix_once())) == {0}
 
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
-    stream.buffer.push(struct.pack("<320h", *constant(1000)))
+    stream.buffer.push(frame(1000))
+    stream.buffer.push(frame(1000))
     assert set(unpack(mixer.mix_once())) == {1000}
 
 
@@ -198,6 +203,24 @@ def test_host_muted_stream_contributes_nothing():
 def test_per_stream_volume_scales():
     mixer = PhoneMicMixer(output=FakeOutput())
     mixer.attach(make_stream("a", volume=25, samples=constant(4000)))
+
+    values = set(unpack(mixer.mix_once()))
+
+    assert values == {1000}
+
+
+def test_sensitivity_scales():
+    mixer = PhoneMicMixer(output=FakeOutput())
+    mixer.attach(make_stream("a", sensitivity=50, samples=constant(2000)))
+
+    values = set(unpack(mixer.mix_once()))
+
+    assert values == {1000}
+
+
+def test_volume_and_sensitivity_compose():
+    mixer = PhoneMicMixer(output=FakeOutput())
+    mixer.attach(make_stream("a", volume=50, sensitivity=50, samples=constant(4000)))
 
     values = set(unpack(mixer.mix_once()))
 
@@ -285,14 +308,14 @@ def test_ring_buffer_drops_oldest_at_capacity():
     mixer = PhoneMicMixer(output=FakeOutput())
     stream = make_stream("a")
     for index in range(30):
-        stream.buffer.push(struct.pack("<320h", *([index] * 320)))
+        stream.buffer.push(frame(index))
     mixer.attach(stream)
 
     values = set(unpack(mixer.mix_once()))
 
     # 500 ms capacity keeps the last 25 of 30 frames, so the oldest surviving
-    # frame is frame 5. The drift-compensated tick consumes 330 samples
-    # (500 ms buffered saturates the +3% clamp), which reaches 10 samples
+    # frame is frame 5. The drift-compensated tick consumes 908 samples
+    # (500 ms buffered saturates the +3% clamp), which reaches 26 samples
     # into frame 6 as well.
     assert values == {5, 6}
 
@@ -304,7 +327,7 @@ def test_write_failure_logs_once_per_episode(caplog):
 
     mixer = PhoneMicMixer(output=FailingOutput())
     mixer.attach(make_stream("a", samples=constant(1000), volume=100))
-    mixer._attached["a"].buffer.push(struct.pack("<320h", *constant(1000)))
+    mixer._attached["a"].buffer.push(frame(1000))
 
     with caplog.at_level(logging.ERROR):
         mixer.mix_once()

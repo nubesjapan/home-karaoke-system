@@ -688,6 +688,11 @@
           $name.val(view.displayName);
         }
         $("#phone-mic-nc").prop("checked", view.noiseCancellation);
+        var $sensitivity = $("#phone-mic-sensitivity");
+        if (document.activeElement !== $sensitivity[0] && Number($sensitivity.val()) !== view.sensitivity) {
+          $sensitivity.val(view.sensitivity);
+        }
+        $("#phone-mic-sensitivity-value").text(view.sensitivity + "%");
 
         var $toggle = $("#phone-mic-toggle");
         $toggle.text(view.active ? t.phoneMicDisableAction : t.phoneMicEnableAction);
@@ -721,6 +726,9 @@
       });
       $(document).on("click.phonemic", "#phone-mic-name-save", function () {
         client.setDisplayName($("#phone-mic-name").val());
+      });
+      $(document).on("input.phonemic", "#phone-mic-sensitivity", function () {
+        client.setSensitivity($(this).val());
       });
     });
   </script>
@@ -973,6 +981,13 @@
             <input id="phone-mic-nc" type="checkbox">
             {% trans %}Noise cancellation{% endtrans %}
           </label>
+          <div class="field mt-3">
+            <label class="label" for="phone-mic-sensitivity">{% trans %}Sensitivity{% endtrans %}</label>
+            <div class="control is-flex is-align-items-center">
+              <input id="phone-mic-sensitivity" class="is-flex-grow-1" type="range" min="0" max="200" step="5" value="100">
+              <span id="phone-mic-sensitivity-value" class="ml-2 is-size-7">100%</span>
+            </div>
+          </div>
           <p id="phone-mic-unsupported" class="has-text-warning is-size-7 mt-3" style="display: none;"></p>
         </section>
         <footer class="modal-card-foot is-justify-content-flex-end">

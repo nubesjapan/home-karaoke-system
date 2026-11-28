@@ -3018,3 +3018,8 @@ msgstr ""
 #: templates/splash.html:148
 msgid "Confirm"
 msgstr "Confirmer"
+
+#. Slider label for the phone microphone input gain, in percent.
+#: templates/base.html:985
+msgid "Sensitivity"
+msgstr "Sensibilité"

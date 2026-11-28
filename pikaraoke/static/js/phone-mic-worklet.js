@@ -7,8 +7,8 @@
 // ArrayBuffer so the copy cost stays on the audio thread's side only.
 //
 // The frame length follows the AudioContext sample rate: the client asks for a
-// 16 kHz context, so 20 ms is 320 samples / 640 bytes, but the processor stays
-// correct if a browser refuses that rate and runs faster.
+// 44.1 kHz context, so 20 ms is 882 samples / 1764 bytes, but the processor
+// stays correct if a browser refuses that rate and runs faster.
 
 const FRAME_SECONDS = 0.02;
 
@@ -16,7 +16,7 @@ class PhoneMicFrameProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
     const requested = options && options.processorOptions && options.processorOptions.frameSamples;
-    const rate = typeof sampleRate === "number" ? sampleRate : 16000;
+    const rate = typeof sampleRate === "number" ? sampleRate : 44100;
     this.frameSamples = requested && requested > 0 ? requested : Math.max(1, Math.round(rate * FRAME_SECONDS));
     this.frameBytes = this.frameSamples * 2;
     this._allocate();

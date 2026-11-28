@@ -16,11 +16,11 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field
 
-# Wire format of an incoming frame: 20 ms of 16 kHz mono s16le audio (640 B).
-SAMPLES_PER_FRAME = 320
+# Wire format of an incoming frame: 20 ms of 44.1 kHz mono s16le audio (1764 B).
+SAMPLES_PER_FRAME = 882
 FRAME_BYTES = SAMPLES_PER_FRAME * 2
 MIN_FRAME_BYTES = 2
-MAX_FRAME_BYTES = 3200
+MAX_FRAME_BYTES = 8820
 
 # Ring buffer holds 500 ms of audio (25 x 20 ms chunks), bounding latency and
 # memory under flood or Wi-Fi jitter. Filled past capacity, oldest audio drops.
@@ -32,6 +32,7 @@ CONNECTING_TIMEOUT_S = 5.0
 REAP_INTERVAL_S = 1.0
 MAX_NAME_LENGTH = 30
 DEFAULT_NAME = "Phone"
+MAX_SENSITIVITY = 200
 
 
 class MicStatus(enum.Enum):
@@ -127,6 +128,7 @@ class PhoneMicStream:
     status: MicStatus = MicStatus.CONNECTING
     noise_cancellation: bool = True
     volume: int = 100
+    sensitivity: int = 100
     enabled_at: float = 0.0
     interrupted_at: float | None = None
     ever_live: bool = False
@@ -142,6 +144,7 @@ class RosterEntry:
     status: str
     noise_cancellation: bool
     volume: int
+    sensitivity: int
 
     def to_dict(self) -> dict:
         return {
@@ -150,6 +153,7 @@ class RosterEntry:
             "status": self.status,
             "noise_cancellation": self.noise_cancellation,
             "volume": self.volume,
+            "sensitivity": self.sensitivity,
         }
 
 
@@ -197,6 +201,7 @@ class PhoneMicManager:
                 "display_name": "",
                 "noise_cancellation": True,
                 "volume": 100,
+                "sensitivity": 100,
                 "error": None,
             }
         return {
@@ -205,6 +210,7 @@ class PhoneMicManager:
             "display_name": stream.display_name,
             "noise_cancellation": stream.noise_cancellation,
             "volume": stream.volume,
+            "sensitivity": stream.sensitivity,
             "error": None,
         }
 
@@ -393,6 +399,19 @@ class PhoneMicManager:
         self._emit_state(stream.sid, stream)
         self._push_roster()
 
+    def set_sensitivity(self, sid: str, sensitivity: int) -> None:
+        """Owner-gated: set this phone's input gain (clamped 0-200 %)."""
+        stream = self._stream_for_sid(sid)
+        if stream is None:
+            logging.warning("Phone mic sensitivity from non-owner sid %s", sid)
+            return
+        try:
+            clamped = max(0, min(MAX_SENSITIVITY, int(sensitivity)))
+        except (TypeError, ValueError):
+            return
+        stream.sensitivity = clamped
+        self._emit_state(stream.sid, stream)
+
     def admin_set_muted(self, mic_id: str, muted: bool) -> None:
         """Host mute/unmute by mic_id; unknown mic_id is a no-op."""
         stream = self._streams.get(mic_id)
@@ -449,6 +468,7 @@ class PhoneMicManager:
                 status=stream.status.value,
                 noise_cancellation=stream.noise_cancellation,
                 volume=stream.volume,
+                sensitivity=stream.sensitivity,
             )
             for stream in ordered
         ]
