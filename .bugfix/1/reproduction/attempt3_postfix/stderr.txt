@@ -1,0 +1,10 @@
+[2026-11-28 01:28:14] INFO: PiKaraoke version: 1.23.0
+[2026-11-28 01:28:14] INFO: Loaded songs from database, syncing in the background
+[2026-11-28 01:28:14] INFO: Background library scan starting: C:\Users\ahard\pikaraoke-songs
+[2026-11-28 01:28:14] INFO: Scan: found 2 song(s) on disk
+[2026-11-28 01:28:14] INFO: Scan complete: ScanResult(added=0, moved=0, deleted=0, circuit_tripped=False)
+[2026-11-28 01:28:14] INFO: No admin password set: everyone on the network can control playback and shut down the system. Set one on the info page.
+[2026-11-28 01:28:14] INFO: Reusing existing HTTPS certificate: C:\Users\ahard\AppData\Roaming\pikaraoke\pikaraoke-cert.pem
+[2026-11-28 01:28:14] INFO: Serving over HTTPS with a self-signed certificate. On each phone, accept the browser's certificate warning once; the microphone needs a secure context.
+[2026-11-28 01:28:14] INFO: Connect the player host to: https://192.168.100.193:5558/splash
+[2026-11-28 01:28:17] INFO: yt-dlp binary is already up to date (version 2026.11.23)

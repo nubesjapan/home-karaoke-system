@@ -97,6 +97,20 @@ Launches the player in "headed" mode via your default browser. Scan the QR code 
 
 See the help command `pikaraoke --help` for available options.
 
+### Phone microphone streaming (experimental)
+
+Each joined phone can use its own microphone to sing through the karaoke speakers. The feature is opt-in and launch-only:
+
+```sh
+pikaraoke --enable-phone-mic --enable-https
+```
+
+- `--enable-phone-mic` turns on phone microphone streaming. Browsers only allow microphone capture on a secure context, so serve the app over HTTPS.
+- `--enable-https` serves PiKaraoke over HTTPS with a self-signed certificate, generated automatically into the data directory on first run (via the `cryptography` package, or the `openssl` binary) and reused on later starts. On each phone, accept the browser's certificate warning once.
+- `--ssl-certfile` / `--ssl-keyfile` point to your own PEM certificate and key instead of the auto-generated pair. Provide both or neither.
+
+The host opens Settings, then Playback and audio, to see the connected phone microphones, mute or unmute each one, and set its output volume. Noise cancellation is applied in the phone's browser. These flags are not saved to the config file.
+
 To upgrade to the latest version of pikaraoke, run:
 
 ```sh

@@ -1,0 +1,58 @@
+DIAGNOSTIC OBSERVATIONS (issue 1 - startup hang with --enable-phone-mic --enable-https)
+
+Run 1 (raw, no instrumentation): .bugfix/1/reproduction/attempt1_raw/
+  stderr.txt: single line "[2026-11-28 00:33:41] INFO: PiKaraoke version: 1.23.0"
+  exit_code.txt: TIMEOUT_KILLED_AFTER_25s
+  Observation: process alive after 25 s with no output beyond the version line.
+
+Run 2 (traced, [BUGFIX_REPRO_TRACE] + faulthandler): .bugfix/1/reproduction/attempt2_traced/
+  stdout.txt trace order:
+    1. app main: translations compiled
+    2. karaoke init: version logged
+    3. karaoke init: before sound manager
+    4. karaoke init: before PhoneMicMixer creation
+    5. karaoke init: PhoneMicMixer created
+    6. mixer run entered
+    7. mixer output opened
+    8. mixer first block written
+    (no further traces; exit_code.txt: TIMEOUT_KILLED_AFTER_35s)
+  Observation: the "karaoke init: PhoneMicManager created" trace (printed immediately
+  after the PhoneMicManager(...) constructor, which calls mixer.start()) was NEVER
+  emitted. The mixer's run() began executing between "PhoneMicMixer created" and the
+  constructor's return, and never yielded back.
+
+  child_stacks.txt (faulthandler, dumped at 15 s and 30 s):
+    Thread 0x000048a4 [PhoneMicMixer] (most recent call first):
+      sounddevice.py:1316 in _raw_write
+      phone_mic_mixer.py:117 in write
+      phone_mic_mixer.py:282 in _write_output
+      phone_mic_mixer.py:254 in mix_once
+      phone_mic_mixer.py:332 in run
+      threading.py:1219 in _bootstrap_inner
+      threading.py:1181 in _bootstrap
+    Observation: only ONE OS thread exists in the dump; it is named PhoneMicMixer and
+    is blocked in the PortAudio write inside the mixer loop. The startup (main)
+    greenlet has no stack in the dump because it is suspended in cooperative wait
+    inside mixer.start() (Thread.start -> self._started.wait()).
+
+Supporting carrier diagnostics:
+  native_thread_check.py: a class built from gevent.monkey.get_original("threading",
+  "Thread") executed its target on the SAME OS thread id as the main greenlet
+  (worker tid == main tid), and a raw blocking sleep(2) in the target delayed the
+  main greenlet's cooperative sleep. Observation: get_original("threading", "Thread")
+  does not produce a native OS thread in this runtime (Python 3.15 + gevent);
+  its start() spawns a greenlet and blocks the caller on a cooperative
+  _started.wait() until the target runs.
+
+  mixer_greenlet_minirepro.py: with a FINITE run() (50 blocking writes),
+  mixer.start() did not return until run() had completely finished, and all
+  mixer traces printed before the caller's next statement. Observation: start()
+  synchronously hands the OS thread to the target until the target finishes or
+  yields; the real PhoneMicMixer.run() is an infinite blocking-write loop that
+  never yields, so mixer.start() never returns.
+
+Trace conclusion recorded as OBSERVATION (not root-cause confirmation):
+  Startup freezes inside the PhoneMicManager constructor at the mixer.start() call;
+  from that point the single OS thread runs the mixer's infinite blocking
+  sounddevice write loop and the gevent hub never regains control. Ctrl+C
+  (KeyboardInterrupt) is the only way out, matching the reported symptom.

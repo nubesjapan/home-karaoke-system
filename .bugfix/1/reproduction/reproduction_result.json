@@ -1,0 +1,16 @@
+{
+  "issue_number": "1",
+  "brt_path": "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\repro_child_wrapper.py",
+  "run_cmd_path": "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\run_repro.sh",
+  "evidence_path": [
+    "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\attempt1_raw\\stderr.txt",
+    "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\attempt1_raw\\exit_code.txt",
+    "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\attempt2_traced\\stdout.txt",
+    "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\attempt2_traced\\exit_code.txt",
+    "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\attempt2_traced\\child_stacks.txt",
+    "D:\\Projects\\home-karaoke-system\\.bugfix\\1\\reproduction\\diagnostic_observations.txt"
+  ],
+  "reproduction_result": "REPRODUCED",
+  "reproduction_analysis": "The issue is deterministically reproduced. attempt1_raw/stderr.txt contains only '[2026-11-28 00:33:41] INFO: PiKaraoke version: 1.23.0' and attempt1_raw/exit_code.txt records TIMEOUT_KILLED_AFTER_25s: the process hung with no output past the version line, exactly the reported signature. The traced run (attempt2_traced/stdout.txt) shows the last startup milestone reached is 'karaoke init: PhoneMicMixer created'; the mixer's run() then prints 'mixer run entered/output opened/first block written' and the trace placed immediately after the PhoneMicManager constructor ('karaoke init: PhoneMicManager created') never appears, so the constructor's mixer.start() call never returns. attempt2_traced/child_stacks.txt (faulthandler dumps at 15 s and 30 s) shows a single OS thread named PhoneMicMixer blocked in sounddevice._raw_write via phone_mic_mixer.py write/_write_output/mix_once/run on threading._bootstrap, with no separate startup thread stack: the mixer loop has taken over the only OS thread and the gevent hub never regains control. Supporting carrier diagnostics (native_thread_check.py, mixer_greenlet_minirepro.py, summarized in diagnostic_observations.txt) show that a class built from gevent.monkey.get_original('threading', 'Thread') executes its target on the same OS thread as the caller and that start() does not return until the target finishes or yields.",
+  "brt_type": "WHITE_BOX"
+}

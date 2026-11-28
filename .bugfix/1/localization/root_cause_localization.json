@@ -1,0 +1,49 @@
+{
+  "localization_outcome": "confirmed",
+  "root_cause_summary": "PhoneMicMixer is built on gevent.monkey.get_original(\"threading\", \"Thread\") under the assumption that this yields a real OS thread; in this runtime (Python 3.15 + gevent, monkey.patch_all in pikaraoke/app.py:9) that class's start() spawns a GREENLET on the current OS thread and then blocks the caller in a cooperative _started.wait(). Because PhoneMicMixer.run() is an infinite loop paced by blocking PortAudio writes that never yields to the gevent hub, the mixer.start() call in PhoneMicManager.__init__ (pikaraoke/lib/phone_mic_manager.py:157-158, invoked from Karaoke.__init__ at pikaraoke/karaoke.py:307-311) never returns: the mixer takes over the only OS thread, the event loop is permanently starved, and startup hangs immediately after the version log (pikaraoke/karaoke.py:212) until KeyboardInterrupt.",
+  "faulty_locations": [
+    {
+      "file": "pikaraoke/lib/phone_mic_mixer.py",
+      "lines": "62-76",
+      "method_or_region": "_real_thread_class()",
+      "role": "primary defect: returns gevent.monkey.get_original(\"threading\", \"Thread\") believing it is a native thread class; empirically it spawns a greenlet and its start() blocks the caller until the target runs (verified by native_thread_check.py and mixer_greenlet_minirepro.py)"
+    },
+    {
+      "file": "pikaraoke/lib/phone_mic_mixer.py",
+      "lines": "204",
+      "method_or_region": "class PhoneMicMixer(_real_thread_class())",
+      "role": "the mixer inherits the greenlet-behaving thread class; module docstring (lines 8-9) documents the incorrect 'real OS thread' assumption"
+    },
+    {
+      "file": "pikaraoke/lib/phone_mic_mixer.py",
+      "lines": "319-339",
+      "method_or_region": "PhoneMicMixer.run()",
+      "role": "infinite loop paced by blocking sounddevice writes (paced_by_write=True skips the cooperative sleep), so once scheduled it never yields to the gevent hub"
+    },
+    {
+      "file": "pikaraoke/lib/phone_mic_manager.py",
+      "lines": "157-158",
+      "method_or_region": "PhoneMicManager.__init__ -> self._mixer.start()",
+      "role": "blocking call site: start() never returns because the spawned mixer greenlet never finishes or yields"
+    },
+    {
+      "file": "pikaraoke/karaoke.py",
+      "lines": "304-311",
+      "method_or_region": "Karaoke.__init__ phone mic construction (PhoneMicMixer(create_output()) / PhoneMicManager(...))",
+      "role": "startup freezes here when --enable-phone-mic is passed and create_output() selects the sounddevice backend; last surviving log is the version line at pikaraoke/karaoke.py:212"
+    }
+  ],
+  "runtime_symptom": "With --enable-phone-mic --enable-https on Windows (sounddevice backend), startup prints '[ts] INFO: PiKaraoke version: 1.23.0' and then hangs forever; no URL/serving output; the single OS thread is blocked in sounddevice._raw_write inside PhoneMicMixer.run (faulthandler dump in attempt2_traced/child_stacks.txt); only Ctrl+C (KeyboardInterrupt) exits the process.",
+  "faulty_logic": "Thread-class recovery assumption is false in this runtime: gevent.monkey.get_original(\"threading\", \"Thread\").start() routes through the patched _thread.start_new_thread (creating a greenlet on the caller's OS thread) and then waits on a gevent-cooperative _started event, handing the OS thread to the target until it finishes or yields. PhoneMicMixer.run() is designed to never yield (blocking write pacing), so mixer.start() blocks forever and starves the gevent hub.",
+  "evidence": [
+    ".bugfix/1/reproduction/attempt1_raw/stderr.txt",
+    ".bugfix/1/reproduction/attempt1_raw/exit_code.txt",
+    ".bugfix/1/reproduction/attempt2_traced/stdout.txt",
+    ".bugfix/1/reproduction/attempt2_traced/child_stacks.txt",
+    ".bugfix/1/reproduction/diagnostic_observations.txt",
+    ".bugfix/1/reproduction/native_thread_check.py (same-OS-thread-id result)",
+    ".bugfix/1/reproduction/mixer_greenlet_minirepro.py (start() blocks until run() finishes)"
+  ],
+  "impact_scope": "Any launch with --enable-phone-mic on platforms where create_output() selects SoundDeviceOutput (Windows, macOS, and Linux when sounddevice is importable) while pikaraoke/app.py applies gevent.monkey.patch_all(). Startup hangs permanently; the phone-mic feature and the whole app are unusable with the flag. The pacat path (paced_by_write=False) sleeps via the patched Event.wait and would yield, so it is not frozen by the same mechanism.",
+  "fix_direction": "Run the mixer loop on a genuinely native OS thread despite gevent monkey-patching (e.g. gevent's threadpool of real native threads, or an equivalent runtime-verified native-thread spawn), so mixer.start() returns immediately and blocking PortAudio writes cannot starve the event loop. The chosen mechanism must be verified empirically in this runtime (distinct OS thread id, non-blocking start)."
+}

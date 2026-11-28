@@ -1,0 +1,8 @@
+[BUGFIX_REPRO_TRACE] app main: translations compiled
+[BUGFIX_REPRO_TRACE] karaoke init: version logged
+[BUGFIX_REPRO_TRACE] karaoke init: before sound manager
+[BUGFIX_REPRO_TRACE] karaoke init: before PhoneMicMixer creation
+[BUGFIX_REPRO_TRACE] karaoke init: PhoneMicMixer created
+[BUGFIX_REPRO_TRACE] mixer run entered
+[BUGFIX_REPRO_TRACE] mixer output opened
+[BUGFIX_REPRO_TRACE] mixer first block written

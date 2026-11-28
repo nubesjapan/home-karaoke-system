@@ -1,0 +1,34 @@
+{
+  "preconditions": {
+    "inputs": {
+      "dataset_or_case": "App startup with phone-mic and HTTPS features enabled",
+      "size_or_boundary": "",
+      "other": "Launch command: uv run --with cryptography pikaraoke --enable-phone-mic --enable-https (possibly with --headless); PiKaraoke version 1.23.0; uncommitted working tree containing the new phone-mic streaming feature (pikaraoke/lib/phone_mic_manager.py, pikaraoke/lib/phone_mic_mixer.py) and built-in HTTPS support (pikaraoke/lib/ssl_cert.py, app.py gevent WSGIServer keyfile/certfile)"
+    },
+    "environments": {
+      "version": "PiKaraoke 1.23.0, Python 3.15 venv, gevent>=24.11.1 with gevent.monkey.patch_all() applied in pikaraoke/app.py",
+      "other": "Windows 11, git bash; sounddevice/PortAudio present (non-Linux); app launched via uv"
+    }
+  },
+  "expected_behavior": {
+    "description": "After logging 'PiKaraoke version: 1.23.0', startup must continue to completion: translation compilation, certificate generation, phone-mic subsystem init, splash browser launch (if enabled), and the gevent WSGIServer must start and begin serving requests; the serving URL should be printed/logged within a few seconds."
+  },
+  "actual_behavior": {
+    "description": "Startup hangs indefinitely immediately after the log line '[2026-11-28 00:23:37] INFO: PiKaraoke version: 1.23.0'; no further log output appears, no URL is printed, and the server never starts serving; the process only exits when the user sends a keyboard interrupt (Ctrl+C)."
+  },
+  "possible_root_cause": "A blocking call on the main greenlet between the version log line and the server start (translation compilation, SSL certificate generation, PhoneMicMixer/real-OS-thread start, sounddevice stream open, splash browser launch, or gevent WSGIServer startup) blocks or deadlocks under gevent monkey-patching on Windows; the issue reporter suspects the newly added phone-mic and HTTPS code paths.",
+  "reproduction_seed_snippet": "",
+  "minimal_reproduction_steps": "1. On Windows 11 with the current working tree, run: uv run --with cryptography pikaraoke --enable-phone-mic --enable-https (add --headless to skip the splash browser). 2. Wait ~15 seconds and observe the console. 3. Expected: further log lines and the serving URL appear. 4. Actual: output stops after '[timestamp] INFO: PiKaraoke version: 1.23.0' and the process hangs until Ctrl+C (KeyboardInterrupt) is pressed.",
+  "log_excerpt": "[2026-11-28 00:23:37] INFO: PiKaraoke version: 1.23.0",
+  "log_evidence": {
+    "log_path": "console/stdout of 'uv run --with cryptography pikaraoke --enable-phone-mic --enable-https'",
+    "start_line": "1",
+    "end_line": "1",
+    "summary": "The last output line before the indefinite hang; no subsequent startup log lines (cert generation, URL, serving) ever appear, which localizes the stall to the startup sequence that follows the version log.",
+    "content": "[2026-11-28 00:23:37] INFO: PiKaraoke version: 1.23.0"
+  },
+  "workflow_readiness": {
+    "decision": "PASS",
+    "missing_or_insufficient_information": ""
+  }
+}

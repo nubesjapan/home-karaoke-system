@@ -50,12 +50,19 @@ socketio_path = f"{args.base_path}/socket.io" if args.base_path else "/socket.io
 cors_allowed_origins = None
 if args.url:
     split_url = urlsplit(args.url)
-    cors_allowed_origins = [
-        f"{split_url.scheme}://{split_url.netloc}",
-        f"http://localhost:{args.port}",
-        f"http://127.0.0.1:{args.port}",
-        f"http://[::1]:{args.port}",
-    ]
+    # Under HTTPS the page and the socket share an https origin, so the kiosk's
+    # loopback URLs must carry the scheme the server actually serves.
+    scheme = "https" if args.enable_https else split_url.scheme
+    loopback_schemes = ["http", "https"] if args.enable_https else ["http"]
+    cors_allowed_origins = [f"{scheme}://{split_url.netloc}"]
+    for loopback in loopback_schemes:
+        cors_allowed_origins.extend(
+            [
+                f"{loopback}://localhost:{args.port}",
+                f"{loopback}://127.0.0.1:{args.port}",
+                f"{loopback}://[::1]:{args.port}",
+            ]
+        )
 socketio = SocketIO(
     async_mode="gevent", cors_allowed_origins=cors_allowed_origins, path=socketio_path
 )
@@ -68,6 +75,9 @@ app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 # Not SESSION_COOKIE_SECURE: on plain HTTP the browser would never send it back.
 app.permanent_session_lifetime = datetime.timedelta(days=90)
+if args.enable_https:
+    # Only returned over TLS; under plain HTTP a Secure cookie is dropped.
+    app.config["SESSION_COOKIE_SECURE"] = True
 app.jinja_env.add_extension("jinja2.ext.i18n")
 app.config["BABEL_TRANSLATION_DIRECTORIES"] = "translations"
 app.config["JSON_SORT_KEYS"] = False
@@ -149,14 +159,28 @@ def get_locale() -> str | None:
     return locale if locale in LANGUAGES else None
 
 
+def phone_mic_available() -> bool:
+    """Whether the launch-only phone-mic feature is on for this server.
+
+    A template global for base.html's navbar and the settings roster, which are
+    rendered by every page. Resolves the Karaoke instance per call (it does not
+    exist at import time) and fails closed when it cannot be resolved.
+    """
+    try:
+        return bool(getattr(get_karaoke_instance(), "enable_phone_mic", False))
+    except (RuntimeError, AttributeError, KeyError):
+        return False
+
+
 @app.context_processor
 def inject_path_config() -> dict[str, object]:
-    """Expose path-prefix settings and the singer-name cap to templates."""
+    """Expose path-prefix settings, the singer-name cap, and the phone-mic flag."""
     return {
         "base_path": app.config["PIKARAOKE_BASE_PATH"],
         "socketio_path": app.config["PIKARAOKE_SOCKETIO_PATH"],
         "cookie_path": app.config["SESSION_COOKIE_PATH"],
         "singer_name_max_length": SINGER_NAME_MAX_LENGTH,
+        "phone_mic_available": phone_mic_available(),
     }
 
 
@@ -213,6 +237,7 @@ def main() -> None:
     Blocks until the application is terminated.
     """
     compile_translations()
+
     platform = get_platform()
 
     args = parse_pikaraoke_args()
@@ -270,6 +295,8 @@ def main() -> None:
         bg_video_path=args.bg_video_path,
         disable_score=args.disable_score,
         enable_mic_passthrough=args.enable_mic_passthrough,
+        enable_phone_mic=args.enable_phone_mic,
+        enable_https=args.enable_https,
         limit_user_songs_by=args.limit_user_songs_by,
         enable_fair_queue=args.enable_fair_queue,
         avsync=float(args.avsync) if args.avsync is not None else None,
@@ -291,6 +318,7 @@ def main() -> None:
     # expose karaoke object to the flask app
     with app.app_context():
         app.config["KARAOKE_INSTANCE"] = k
+
 
     # Wire download events to SocketIO broadcasts with app context
     from pikaraoke.lib.current_app import broadcast_event
@@ -338,12 +366,29 @@ def main() -> None:
     # Pre-populate SERVER_NAME so gevent's pywsgi skips the reverse-DNS (getfqdn)
     # lookup it otherwise runs at startup, which can hang for a long time on hosts
     # without working reverse DNS (observed hanging PiKaraoke launch on macOS).
+    server_kwargs: dict[str, str] = {}
+    if args.enable_https:
+        from pikaraoke.lib.ssl_cert import SslCertError, ensure_certificate
+
+
+        try:
+            certfile, keyfile = ensure_certificate(args.ssl_certfile, args.ssl_keyfile)
+        except SslCertError as error:
+            logging.error("HTTPS is enabled but no certificate is available: %s", error)
+            sys.exit(1)
+        server_kwargs = {"keyfile": keyfile, "certfile": certfile}
+        logging.info(
+            "Serving over HTTPS with a self-signed certificate. On each phone, accept "
+            "the browser's certificate warning once; the microphone needs a secure context."
+        )
+
     server = WSGIServer(
         ("0.0.0.0", int(args.port)),
         app,
         log=None,
         error_log=logging.getLogger(),
         environ={"SERVER_NAME": k.ip},
+        **server_kwargs,
     )
     server.start()
 
@@ -369,6 +414,7 @@ def main() -> None:
         logging.info(f"Swagger API docs enabled at {k.url}/apidocs")
 
     # Start the karaoke process
+
     k.run()
 
     # Close running browser when done

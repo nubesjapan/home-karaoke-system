@@ -1,0 +1,12 @@
+{
+  "dti_type": "COMMAND_INVOCATION",
+  "build_cmd": "",
+  "run_cmd": "uv run --with cryptography pikaraoke --headless --enable-phone-mic --enable-https --port 5558",
+  "artifacts": [],
+  "configs": [],
+  "env": [
+    "PYTHONUNBUFFERED=1",
+    "cwd=D:\\Projects\\home-karaoke-system"
+  ],
+  "evidence": "Launch the PiKaraoke CLI exactly as the issue reporter does (phone-mic + HTTPS enabled) with --headless and a dedicated port; the app is expected to keep starting up and print its serving URL. A 25 s bounded execution captures stdout/stderr and whether the process was still alive (hang) or exited."
+}

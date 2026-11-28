@@ -306,6 +306,85 @@
 		window.socket.emit("request_mic_settings");
 		{% endif %}
 
+		{% if admin and phone_mic_available %}
+		// Phone mic roster (host). The roster is broadcast on every change, so rows
+		// reconcile in place: a slider being dragged is never rebuilt under the
+		// host's finger. Mute, unmute and volume are emitted by mic_id.
+		var phoneMicText = window.translations;
+
+		function phoneMicStatusText(status) {
+			if (status === "live") return phoneMicText.phoneMicStatusLive;
+			if (status === "muted") return phoneMicText.phoneMicStatusMuted;
+			if (status === "connecting") return phoneMicText.phoneMicStatusConnecting;
+			if (status === "interrupted") return phoneMicText.phoneMicStatusInterrupted;
+			return phoneMicText.phoneMicStatusOff;
+		}
+
+		function phoneMicStatusClass(status) {
+			if (status === "live") return "is-success";
+			if (status === "muted") return "is-danger";
+			if (status === "connecting" || status === "interrupted") return "is-warning";
+			return "is-light";
+		}
+
+		function renderPhoneMicRoster(roster) {
+			var $list = $("#phone-mic-roster");
+			if (!$list.length) return;
+			roster = roster || [];
+			$("#phone-mic-roster-empty").toggle(roster.length === 0);
+			var seen = {};
+			roster.forEach(function(mic) {
+				seen[mic.mic_id] = true;
+				var $row = $list.find('.phone-mic-row[data-mic-id="' + mic.mic_id + '"]');
+				if (!$row.length) {
+					$row = $('<div class="phone-mic-row is-flex is-align-items-center mb-2"></div>').attr("data-mic-id", mic.mic_id);
+					$('<span class="is-truncated phone-mic-name" style="flex: 1; min-width: 0;"></span>').appendTo($row);
+					$('<span class="tag ml-2 phone-mic-state"></span>').appendTo($row);
+					$('<span class="is-size-7 has-text-grey-light ml-2 phone-mic-nc"></span>').appendTo($row);
+					$('<button class="button is-small ml-2 phone-mic-mute"></button>').appendTo($row);
+					$('<input type="range" min="0" max="100" step="1" class="phone-mic-volume ml-2" style="width: 100px;">').appendTo($row);
+					$list.append($row);
+				}
+				$row.find(".phone-mic-name").text(mic.display_name);
+				$row.find(".phone-mic-state")
+					.removeClass("is-success is-danger is-warning is-light")
+					.addClass(phoneMicStatusClass(mic.status))
+					.text(phoneMicStatusText(mic.status));
+				$row.find(".phone-mic-nc").text(mic.noise_cancellation ? phoneMicText.phoneMicNcOn : phoneMicText.phoneMicNcOff);
+				var muted = mic.status === "muted";
+				$row.find(".phone-mic-mute")
+					.attr("data-action", muted ? "unmute" : "mute")
+					.text(muted ? phoneMicText.phoneMicUnmute : phoneMicText.phoneMicMute);
+				var $vol = $row.find(".phone-mic-volume");
+				if (document.activeElement !== $vol[0] && Number($vol.val()) !== mic.volume) {
+					$vol.val(mic.volume);
+				}
+			});
+			$list.find(".phone-mic-row").each(function() {
+				if (!seen[$(this).attr("data-mic-id")]) $(this).remove();
+			});
+		}
+
+		window.onPageSocket("phone_mic_roster", renderPhoneMicRoster);
+
+		$(document).off(".phoneMicRoster");
+		$(document).on("click.phoneMicRoster", ".phone-mic-mute", function() {
+			var action = $(this).attr("data-action");
+			window.socket.emit(action === "unmute" ? "phone_mic_admin_unmute" : "phone_mic_admin_mute", {
+				mic_id: $(this).closest(".phone-mic-row").attr("data-mic-id")
+			});
+		});
+		$(document).on("input.phoneMicRoster", ".phone-mic-volume", debounce(function() {
+			window.socket.emit("phone_mic_admin_set_volume", {
+				mic_id: $(this).closest(".phone-mic-row").attr("data-mic-id"),
+				volume: parseInt($(this).val(), 10)
+			});
+		}, 200));
+
+		// Ask for the current roster as the panel opens.
+		window.socket.emit("phone_mic_request_roster");
+		{% endif %}
+
 		{# Everything below is host-only, and the elements it writes to only
 		   render for the host: a guest would collect two 403s and no page. #}
 		{% if admin %}
@@ -579,6 +658,20 @@
 						{% trans %}and restart PiKaraoke.{% endtrans %}
 					</p>
 					{% endif %}
+				</div>
+				{% endif %}
+				{% if phone_mic_available %}
+				<div class="panel-block is-block p-5">
+					{# MSG: Heading of the host roster of guest phone microphones. #}
+					<h5 class="mb-2">{% trans %}Phone mics{% endtrans %}</h5>
+					{# MSG: Explains the guest phone microphone roster and its per-phone controls. #}
+					<p class="is-size-7 has-text-grey-light mb-2">
+						{% trans %}Mics streaming from guests' phones. Mute, unmute or set each phone's volume.{% endtrans %}
+					</p>
+					<div id="phone-mic-roster">
+						{# MSG: Shown in the host roster when no guest phone microphones are active. #}
+						<p id="phone-mic-roster-empty" class="has-text-grey-light">{% trans %}No phone mics are active.{% endtrans %}</p>
+					</div>
 				</div>
 				{% endif %}
 			</div>

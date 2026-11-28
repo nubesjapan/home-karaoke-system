@@ -380,6 +380,32 @@ def parse_pikaraoke_args() -> argparse.Namespace:
         help="Enable experimental server-side microphone passthrough so singers can hear themselves through the karaoke speakers.",
         required=False,
     )
+    playback.add_argument(
+        "--enable-phone-mic",
+        action="store_true",
+        help="Enable experimental phone microphone streaming so guests can sing through their own phone's mic over the network. Requires HTTPS (see --enable-https).",
+        required=False,
+    )
+
+    https = parser.add_argument_group("HTTPS")
+    https.add_argument(
+        "--enable-https",
+        action="store_true",
+        help="Serve the app over HTTPS with a self-signed certificate. Required for phone microphone capture, which browsers only allow on a secure context.",
+        required=False,
+    )
+    https.add_argument(
+        "--ssl-certfile",
+        help="Path to a PEM certificate for HTTPS. Unset selects an auto-generated self-signed certificate in the data directory.",
+        default=None,
+        required=False,
+    )
+    https.add_argument(
+        "--ssl-keyfile",
+        help="Path to the PEM private key for HTTPS. Unset selects an auto-generated self-signed key in the data directory.",
+        default=None,
+        required=False,
+    )
 
     queue = parser.add_argument_group("Queue")
     queue.add_argument(

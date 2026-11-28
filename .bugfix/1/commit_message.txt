@@ -1,0 +1,6 @@
+修复 --enable-phone-mic 启动挂死
+
+PhoneMicMixer 误把 gevent 补丁后的 Thread 当真实 OS 线程(实为 greenlet),
+阻塞式音频写永久饿死事件循环,启动卡在版本日志之后。改用 gevent
+threadpool 的原生线程运行混音循环(start() 立即返回),混音器与
+MicRingBuffer 的锁改为原生 C 锁,停用 gevent Event,改用原子标志位。

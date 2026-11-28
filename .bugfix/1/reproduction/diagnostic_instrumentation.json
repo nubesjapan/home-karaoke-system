@@ -1,0 +1,58 @@
+{
+  "trace_prefix": "[BUGFIX_REPRO_TRACE]",
+  "instrumentation_added": true,
+  "instrumented_locations": [
+    {
+      "file": "pikaraoke/karaoke.py",
+      "location_type": "project_source",
+      "method_or_region": "Karaoke.__init__ startup milestones (version log, sound manager, PhoneMicMixer/PhoneMicManager construction, download manager, init complete)",
+      "debug_question": "Which startup milestone in Karaoke.__init__ is reached before the hang?",
+      "trace_kind": "control_flow",
+      "observed_values_or_branches": [
+        "version logged",
+        "before sound manager",
+        "before PhoneMicMixer creation",
+        "PhoneMicMixer created",
+        "PhoneMicManager created (NOT observed)"
+      ]
+    },
+    {
+      "file": "pikaraoke/app.py",
+      "location_type": "project_source",
+      "method_or_region": "main() milestones (translations compiled, Karaoke constructed, ensuring certificate, WSGIServer created, server started, starting k.run)",
+      "debug_question": "Does app.main() progress beyond Karaoke construction to server start?",
+      "trace_kind": "control_flow",
+      "observed_values_or_branches": [
+        "translations compiled",
+        "Karaoke constructed (NOT observed)"
+      ]
+    },
+    {
+      "file": "pikaraoke/lib/phone_mic_mixer.py",
+      "location_type": "project_source",
+      "method_or_region": "PhoneMicMixer.run() (entry, output open, first block written)",
+      "debug_question": "Does the mixer loop start, and does it yield back to its caller?",
+      "trace_kind": "state_and_control_flow",
+      "observed_values_or_branches": [
+        "mixer run entered",
+        "mixer output opened",
+        "mixer first block written",
+        "mixer loop never returned control (start() caller trace never emitted)"
+      ]
+    },
+    {
+      "file": ".bugfix/1/reproduction/repro_child_wrapper.py",
+      "location_type": "execution_carrier",
+      "method_or_region": "faulthandler.dump_traceback_later(15, repeat=True) around pikaraoke.cli:main()",
+      "debug_question": "Where is each OS thread blocked while the app is hung?",
+      "trace_kind": "state",
+      "observed_values_or_branches": [
+        "single OS thread 0x48a4 named PhoneMicMixer blocked in sounddevice._raw_write via PhoneMicMixer.run/write/_write_output/mix_once",
+        "no separate main/startup thread stack present"
+      ]
+    }
+  ],
+  "trace_output_observed": true,
+  "diagnostic_output_path": ".bugfix/1/reproduction/diagnostic_observations.txt",
+  "summary": "Traced run shows startup reaches PhoneMicMixer creation; the mixer's run() then executes on the single OS thread in an infinite blocking sounddevice write loop, the trace after the PhoneMicManager constructor (which calls mixer.start()) never appears, and faulthandler confirms the only OS thread is inside the mixer write stack. Recorded as observed evidence for downstream localization."
+}

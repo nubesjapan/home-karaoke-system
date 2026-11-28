@@ -36,8 +36,10 @@ class Browser:
         self.browser_process: subprocess.Popen | None = None
         self.browser_profile_dir = os.path.join(get_data_directory(), "browser_profile")
         # Loopback literal, not localhost (which can resolve to ::1, unserved by the
-        # IPv4 bind), so the window survives an address change.
-        self.splash_url = f"http://127.0.0.1:{self.karaoke.port}/splash"
+        # IPv4 bind), so the window survives an address change. The scheme must
+        # match the server or the TLS port receives plaintext and rejects it.
+        scheme = "https" if self.karaoke.enable_https else "http"
+        self.splash_url = f"{scheme}://127.0.0.1:{self.karaoke.port}/splash"
 
     def launch_splash_screen(self) -> subprocess.Popen | None:
         """Launch the browser with the splash screen in kiosk mode.
@@ -132,6 +134,11 @@ class Browser:
                     "--password-store=basic",
                 ]
             )
+
+            # The splash cert is self-signed, so without this flag the kiosk window
+            # stalls on the browser's certificate interstitial instead of the splash.
+            if self.karaoke.enable_https:
+                cmd.append("--ignore-certificate-errors")
 
             if self.external_monitor:
                 cmd.append("--window-position=2000,0")

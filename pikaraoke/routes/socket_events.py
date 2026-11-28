@@ -250,6 +250,11 @@ def setup_socket_events(socketio):
         if sid == master_splash_id:
             master_splash_id = None
             logging.info("Master splash disconnected, seat will go to a live splash")
+        # The phone mic manager owns its own 10 s grace-window logic for this sid.
+        try:
+            get_karaoke_instance().phone_mic_manager.handle_disconnect(sid)
+        except Exception as error:
+            logging.error("Phone mic disconnect handling failed: %s", error)
 
     @host_only("request_mic_devices")
     def handle_request_mic_devices() -> None:
@@ -322,3 +327,99 @@ def setup_socket_events(socketio):
 
         logging.info(f"Mic update: {label} enabled={enabled} volume={volume}")
         socketio.emit("mic_update", data)
+
+    # Phone microphone streaming. The self-service events are owner-gated inside
+    # the manager by request.sid; the admin events ride the same host-only guard
+    # as the sound-manager controls above. Every delegation is wrapped so a
+    # subsystem failure can never propagate into the gevent loop and disturb
+    # search, queue or playback.
+    @open_to_room("phone_mic_enable")
+    def handle_phone_mic_enable(data: dict | None = None) -> None:
+        """A phone enables or resumes its own mic; the manager pushes state/roster."""
+        try:
+            payload = data or {}
+            get_karaoke_instance().phone_mic_manager.enable(
+                request.sid,
+                payload.get("display_name"),
+                payload.get("mic_id"),
+            )
+        except Exception as error:
+            logging.error("phone_mic_enable failed: %s", error)
+
+    @open_to_room("phone_mic_disable")
+    def handle_phone_mic_disable() -> None:
+        """A phone ends its own mic stream."""
+        try:
+            get_karaoke_instance().phone_mic_manager.disable(request.sid)
+        except Exception as error:
+            logging.error("phone_mic_disable failed: %s", error)
+
+    @open_to_room("phone_mic_audio")
+    def handle_phone_mic_audio(frame=None) -> None:
+        """Hot path: one 20 ms PCM frame; delegates and never emits back."""
+        try:
+            get_karaoke_instance().phone_mic_manager.ingest_audio(request.sid, frame)
+        except Exception as error:
+            logging.error("phone_mic_audio failed: %s", error)
+
+    @open_to_room("phone_mic_set_noise_cancellation")
+    def handle_phone_mic_set_noise_cancellation(data: dict | None = None) -> None:
+        """The owning phone toggles noise cancellation for its own mic."""
+        try:
+            payload = data or {}
+            get_karaoke_instance().phone_mic_manager.set_noise_cancellation(
+                request.sid, bool(payload.get("enabled", True))
+            )
+        except Exception as error:
+            logging.error("phone_mic_set_noise_cancellation failed: %s", error)
+
+    @open_to_room("phone_mic_set_display_name")
+    def handle_phone_mic_set_display_name(data: dict | None = None) -> None:
+        """The owning phone sets its roster label."""
+        try:
+            payload = data or {}
+            get_karaoke_instance().phone_mic_manager.set_display_name(
+                request.sid, payload.get("name", "")
+            )
+        except Exception as error:
+            logging.error("phone_mic_set_display_name failed: %s", error)
+
+    @host_only("phone_mic_admin_mute")
+    def handle_phone_mic_admin_mute(data: dict | None = None) -> None:
+        """Host silences one phone mic by mic_id."""
+        try:
+            payload = data or {}
+            get_karaoke_instance().phone_mic_manager.admin_set_muted(payload.get("mic_id"), True)
+        except Exception as error:
+            logging.error("phone_mic_admin_mute failed: %s", error)
+
+    @host_only("phone_mic_admin_unmute")
+    def handle_phone_mic_admin_unmute(data: dict | None = None) -> None:
+        """Host resumes one phone mic by mic_id."""
+        try:
+            payload = data or {}
+            get_karaoke_instance().phone_mic_manager.admin_set_muted(payload.get("mic_id"), False)
+        except Exception as error:
+            logging.error("phone_mic_admin_unmute failed: %s", error)
+
+    @host_only("phone_mic_admin_set_volume")
+    def handle_phone_mic_admin_set_volume(data: dict | None = None) -> None:
+        """Host sets one phone mic's output volume by mic_id."""
+        try:
+            payload = data or {}
+            get_karaoke_instance().phone_mic_manager.admin_set_volume(
+                payload.get("mic_id"), payload.get("volume", 100)
+            )
+        except Exception as error:
+            logging.error("phone_mic_admin_set_volume failed: %s", error)
+
+    @host_only("phone_mic_request_roster")
+    def handle_phone_mic_request_roster() -> None:
+        """Admin opens the roster panel and asks for the current list."""
+        try:
+            roster = [
+                entry.to_dict() for entry in get_karaoke_instance().phone_mic_manager.roster()
+            ]
+            socketio.emit("phone_mic_roster", roster, room=request.sid)
+        except Exception as error:
+            logging.error("phone_mic_request_roster failed: %s", error)

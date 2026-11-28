@@ -1,0 +1,170 @@
+--- a/pikaraoke/lib/phone_mic_mixer.py
++++ b/pikaraoke/lib/phone_mic_mixer.py
+@@ -13,11 +13,16 @@
+ import shutil
+ import struct
+ import subprocess
+-import threading
+ import time
++from collections.abc import Callable
++
++from gevent import monkey as gevent_monkey
++from gevent.event import AsyncResult
++from gevent.threadpool import ThreadPool
++from gevent.timeout import Timeout
+ 
+ from pikaraoke.lib.get_platform import is_linux
+-from pikaraoke.lib.phone_mic_manager import MicStatus, PhoneMicStream
++from pikaraoke.lib.phone_mic_manager import MicStatus, PhoneMicStream, native_lock
+ 
+ # Wire format of an incoming frame: 20 ms of 16 kHz mono s16le audio.
+ SAMPLE_RATE_IN = 16000
+@@ -58,22 +63,20 @@
+ # How long to wait between reopen attempts for a lost output device.
+ REOPEN_INTERVAL_S = 2.0
+ 
+-
+-def _real_thread_class() -> type:
+-    """The unpatched Thread class, so the mixer is not a gevent greenlet.
+-
+-    app.py monkey-patches threading, turning Thread into a cooperative greenlet.
+-    Blocking backend writes on a greenlet would freeze the whole event loop, so
+-    the original OS thread class is recovered when patching is in effect.
++# How long stop() waits for the mix loop to exit before abandoning the thread.
++STOP_WAIT_S = 2.0
++
++
++def _native_sleep() -> Callable[[float], None]:
++    """The real blocking sleep, for pacing the loop on the mixer's native thread.
++
++    app.py monkey-patches time, turning time.sleep into a cooperative gevent
++    switch, which must not run on the mixer's native thread; the original
++    blocking sleep is recovered when patching is in effect.
+     """
+-    try:
+-        import gevent.monkey
+-
+-        if gevent.monkey.is_module_patched("threading"):
+-            return gevent.monkey.get_original("threading", "Thread")
+-    except (ImportError, ValueError):
+-        pass
+-    return threading.Thread
++    if gevent_monkey.is_module_patched("time"):
++        return gevent_monkey.get_original("time", "sleep")
++    return time.sleep
+ 
+ 
+ class PhoneMicOutput:
+@@ -201,7 +204,7 @@
+     return struct.pack(f"<{2 * n}h", *out)
+ 
+ 
+-class PhoneMicMixer(_real_thread_class()):
++class PhoneMicMixer:
+     """Mixes every attached phone mic into one shared output stream.
+ 
+     A 20 ms tick pops one frame worth of samples from each stream's ring buffer
+@@ -211,15 +214,24 @@
+     """
+ 
+     def __init__(self, output: PhoneMicOutput | None = None) -> None:
+-        super().__init__(daemon=True, name="PhoneMicMixer")
+         self._output = output
+         self._attached: dict[str, PhoneMicStream] = {}
+         self._primed: set[str] = set()
+-        self._lock = threading.Lock()
+-        self._stop_event = threading.Event()
++        self._lock = native_lock()
++        self._stop: bool = False
++        self._sleep: Callable[[float], None] = _native_sleep()
++        self._pool: ThreadPool | None = None
++        self._result: AsyncResult | None = None
+         self._write_failed = False
+         self._output_healthy: bool = True
+         self._next_reopen: float = 0.0
++
++    def start(self) -> None:
++        """Start the mix loop on a real OS thread; returns immediately."""
++        if self._pool is not None:
++            return
++        self._pool = ThreadPool(1)
++        self._result = self._pool.spawn(self.run)
+ 
+     def attach(self, stream: PhoneMicStream) -> None:
+         with self._lock:
+@@ -325,7 +337,7 @@
+                 logging.error("Phone mic output could not open: %s", error)
+                 self._output_healthy = False
+ 
+-        while not self._stop_event.is_set():
++        while not self._stop:
+             if not self._output_healthy:
+                 self._recover_output()
+             self.mix_once()
+@@ -334,7 +346,7 @@
+             # extra sleep here would starve it and glitch the output. A failed
+             # output returns instantly, so it needs the sleep instead.
+             if self._output is None or not self._output.paced_by_write or not self._output_healthy:
+-                self._stop_event.wait(FRAME_MS / 1000)
++                self._sleep(FRAME_MS / 1000)
+         if self._output is not None:
+             try:
+                 self._output.close()
+@@ -342,7 +354,18 @@
+                 logging.warning("Phone mic output close failed: %s", error)
+ 
+     def stop(self) -> None:
+-        """Signal the thread to finish and wait for it to exit."""
+-        self._stop_event.set()
+-        if self.is_alive():
+-            self.join(timeout=2)
++        """Signal the loop to finish and wait briefly for the thread to exit."""
++        self._stop = True
++        pool, result = self._pool, self._result
++        self._pool = None
++        self._result = None
++        if pool is None or result is None:
++            return
++        try:
++            result.wait(timeout=STOP_WAIT_S)
++        except Timeout:
++            pass
++        if result.ready():
++            pool.kill()
++        else:
++            logging.warning("Phone mic mixer thread did not stop; abandoning it")
+--- a/pikaraoke/lib/phone_mic_manager.py
++++ b/pikaraoke/lib/phone_mic_manager.py
+@@ -43,6 +43,23 @@
+     INTERRUPTED = "interrupted"
+ 
+ 
++def native_lock():
++    """A real C lock, safe to share between the event loop and the mixer thread.
++
++    gevent monkey-patching replaces threading.Lock with a cooperative lock the
++    mixer's native thread must not touch, so the original is recovered when
++    patching is in effect.
++    """
++    try:
++        import gevent.monkey
++
++        if gevent.monkey.is_module_patched("threading"):
++            return gevent.monkey.get_original("threading", "Lock")()
++    except (ImportError, ValueError):
++        pass
++    return threading.Lock()
++
++
+ class MicRingBuffer:
+     """A bounded, byte-capped deque of PCM chunks shared with the mixer thread.
+ 
+@@ -55,7 +72,7 @@
+         self._chunks: deque[bytes] = deque()
+         self._bytes = 0
+         self._capacity_bytes = capacity_bytes
+-        self._lock = threading.Lock()
++        self._lock = native_lock()
+         self._partial = b""
+ 
+     def push(self, pcm: bytes) -> None:

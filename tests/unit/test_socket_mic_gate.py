@@ -26,6 +26,10 @@ ADMIN_EVENTS = [
     ("mic_echo_cancel_change", ({"enabled": True},)),
     ("mic_refresh", ()),
     ("mic_update", ({"label": "USB Mic", "deviceId": "1", "enabled": True, "volume": 0.5},)),
+    ("phone_mic_admin_mute", ({"mic_id": "abc"},)),
+    ("phone_mic_admin_unmute", ({"mic_id": "abc"},)),
+    ("phone_mic_admin_set_volume", ({"mic_id": "abc", "volume": 50},)),
+    ("phone_mic_request_roster", ()),
 ]
 
 # The playback path, which splash screens drive with no admin session.
@@ -35,6 +39,11 @@ PUBLIC_EVENTS = [
     ("register_splash", ()),
     ("playback_position", (12.5,)),
     ("disconnect", ()),
+    ("phone_mic_enable", ({"display_name": "Phone"},)),
+    ("phone_mic_disable", ()),
+    ("phone_mic_audio", (b"\x00\x00",)),
+    ("phone_mic_set_noise_cancellation", ({"enabled": True},)),
+    ("phone_mic_set_display_name", ({"name": "Kitchen"},)),
 ]
 
 
@@ -73,8 +82,12 @@ def make_socket_app(admin: bool):
     sound_manager.refresh.return_value = []
     sound_manager.load_settings.return_value = {}
 
+    phone_mic_manager = MagicMock()
+    phone_mic_manager.roster.return_value = []
+
     karaoke = MagicMock()
     karaoke.sound_manager = sound_manager
+    karaoke.phone_mic_manager = phone_mic_manager
     app.config["KARAOKE_INSTANCE"] = karaoke
 
     socketio = SocketIO(app, async_mode="threading")
@@ -103,7 +116,7 @@ def test_admin_handler_ignores_a_guest(event, args):
 
     client.emit(event, *args)
 
-    assert karaoke.sound_manager.method_calls == []
+    assert karaoke.mock_calls == []
 
 
 @pytest.mark.parametrize("event,args", ADMIN_EVENTS)
@@ -114,7 +127,7 @@ def test_admin_handler_serves_the_host(event, args):
 
     client.emit(event, *args)
 
-    assert karaoke.sound_manager.method_calls, f"{event} reached nothing"
+    assert karaoke.mock_calls, f"{event} reached nothing"
 
 
 @pytest.mark.parametrize("event,args", PUBLIC_EVENTS)

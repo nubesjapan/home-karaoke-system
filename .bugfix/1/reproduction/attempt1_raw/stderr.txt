@@ -1,0 +1,1 @@
+[2026-11-28 00:33:41] INFO: PiKaraoke version: 1.23.0

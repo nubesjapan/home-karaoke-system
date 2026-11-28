@@ -226,6 +226,16 @@ class MockSoundManager:
         pass
 
 
+class MockPhoneMicManager:
+    """Minimal mock of PhoneMicManager for testing."""
+
+    def stop(self):
+        pass
+
+    def handle_disconnect(self, sid):
+        pass
+
+
 class MockPlayHistory:
     """Minimal mock of PlayHistoryManager, which needs a database in the real thing."""
 
@@ -284,6 +294,7 @@ class MockKaraoke:
     def __init__(self, tmp_path):
         self.song_manager = MockSongManager()
         self.sound_manager = MockSoundManager()
+        self.phone_mic_manager = MockPhoneMicManager()
         self.db = KaraokeDatabase(str(tmp_path / "test.db"))
         self._keep_awake = MockKeepAwake()
         self._socketio = None

@@ -1,0 +1,18 @@
+Timeout (0:00:15)!
+Thread 0x000048a4 [PhoneMicMixer] (most recent call first):
+  File "D:\Projects\home-karaoke-system\.venv\Lib\site-packages\sounddevice.py", line 1316 in _raw_write
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 117 in write
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 282 in _write_output
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 254 in mix_once
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 332 in run
+  File "C:\Users\ahard\AppData\Roaming\uv\python\cpython-3.15-windows-x86_64-none\Lib\threading.py", line 1219 in _bootstrap_inner
+  File "C:\Users\ahard\AppData\Roaming\uv\python\cpython-3.15-windows-x86_64-none\Lib\threading.py", line 1181 in _bootstrap
+Timeout (0:00:15)!
+Thread 0x000048a4 [PhoneMicMixer] (most recent call first):
+  File "D:\Projects\home-karaoke-system\.venv\Lib\site-packages\sounddevice.py", line 1316 in _raw_write
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 117 in write
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 282 in _write_output
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 254 in mix_once
+  File "D:\Projects\home-karaoke-system\pikaraoke\lib\phone_mic_mixer.py", line 332 in run
+  File "C:\Users\ahard\AppData\Roaming\uv\python\cpython-3.15-windows-x86_64-none\Lib\threading.py", line 1219 in _bootstrap_inner
+  File "C:\Users\ahard\AppData\Roaming\uv\python\cpython-3.15-windows-x86_64-none\Lib\threading.py", line 1181 in _bootstrap

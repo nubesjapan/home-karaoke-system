@@ -12,6 +12,7 @@
   <script src="{{  url_for('static', filename='js.cookie-3.0.5.min.js') }}"></script>
   <script src="{{  url_for('static', filename='socket.io-4.8.3.min.js') }}"></script>
   <script src="{{  url_for('static', filename='spa-navigation.js') }}"></script>
+  <script src="{{  url_for('static', filename='js/phone-mic.js') }}"></script>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@300;400;500;700&display=swap">
   <link rel="stylesheet" href="{{  url_for('static', filename='bulma.min.css') }}">
   <link rel="stylesheet" href="{{  url_for('static', filename='phosphor/regular/style.css') }}">
@@ -111,7 +112,59 @@
       // {# MSG: Toast confirming a song was added to favourites. {title} is the song name. #}
       favouriteAdded: {{ _("Added to favourites: {title}") | tojson }},
       // {# MSG: Toast confirming a song was removed from favourites. {title} is the song name. #}
-      favouriteRemoved: {{ _("Removed from favourites: {title}") | tojson }}
+      favouriteRemoved: {{ _("Removed from favourites: {title}") | tojson }},
+      // {# MSG: Navbar control and dialog title for using a phone as a live microphone. #}
+      phoneMicTitle: {{ _("Phone mic") | tojson }},
+      // {# MSG: Button in the phone mic dialog that turns the microphone on. #}
+      phoneMicEnableAction: {{ _("Turn on mic") | tojson }},
+      // {# MSG: Button in the phone mic dialog that turns the microphone off. #}
+      phoneMicDisableAction: {{ _("Turn off mic") | tojson }},
+      // {# MSG: Phone mic status shown when the microphone is off. #}
+      phoneMicStatusOff: {{ _("Mic off") | tojson }},
+      // {# MSG: Phone mic status shown while the microphone is starting up. #}
+      phoneMicStatusConnecting: {{ _("Connecting…") | tojson }},
+      // {# MSG: Phone mic status shown while the microphone is live. #}
+      phoneMicStatusLive: {{ _("Live") | tojson }},
+      // {# MSG: Phone mic status shown while the host has muted the microphone. #}
+      phoneMicStatusMuted: {{ _("Muted by host") | tojson }},
+      // {# MSG: Phone mic status shown while the connection is being restored. #}
+      phoneMicStatusInterrupted: {{ _("Reconnecting…") | tojson }},
+      // {# MSG: Label for the field that names this phone microphone in the host roster. #}
+      phoneMicNameLabel: {{ _("Mic name") | tojson }},
+      // {# MSG: Button that saves the microphone name. #}
+      phoneMicNameSave: {{ _("Save") | tojson }},
+      // {# MSG: Checkbox label that toggles background-noise suppression on the phone microphone. #}
+      phoneMicNoiseCancellation: {{ _("Noise cancellation") | tojson }},
+      // {# MSG: Error shown when the browser blocks microphone access. #}
+      phoneMicPermissionDenied: {{ _("Microphone blocked — allow mic access in your browser settings to sing") | tojson }},
+      // {# MSG: Error shown when the device has no microphone. #}
+      phoneMicNoMicrophone: {{ _("No microphone found on this device") | tojson }},
+      // {# MSG: Error shown when the browser cannot capture audio or the page is not served over HTTPS. #}
+      phoneMicUnsupported: {{ _("Phone mic needs a supported browser and HTTPS") | tojson }},
+      // {# MSG: Error shown when the phone cannot reach the karaoke host. #}
+      phoneMicUnreachable: {{ _("Can't reach the karaoke host — try again") | tojson }},
+      // {# MSG: Notice shown when noise cancellation cannot be applied; the mic still works without it. #}
+      phoneMicNoiseCancellationUnavailable: {{ _("noise cancellation unavailable — singing without it") | tojson }},
+      // {# MSG: Error shown when the microphone could not be started for any other reason. #}
+      phoneMicCaptureFailed: {{ _("Phone mic couldn't start — try again") | tojson }},
+      // {# MSG: Error shown when the maximum number of phone mics is already active. #}
+      phoneMicTooMany: {{ _("Too many phone mics are active — try again in a moment") | tojson }},
+      // {# MSG: Error shown when the karaoke host has the phone mic feature turned off. #}
+      phoneMicFeatureDisabled: {{ _("Phone mic isn't available on this karaoke system") | tojson }},
+      // {# MSG: Error shown when the phone's previous microphone session has expired. #}
+      phoneMicSessionEnded: {{ _("Your mic session ended — tap to sing again") | tojson }},
+      // {# MSG: Explanation shown when the phone mic needs HTTPS but the page is served over plain HTTP. #}
+      phoneMicHttpsHelp: {{ _("Phone mic needs HTTPS. Ask the host to enable HTTPS on the karaoke system.") | tojson }},
+      // {# MSG: Button label that mutes a phone mic in the host roster. #}
+      phoneMicMute: {{ _("Mute") | tojson }},
+      // {# MSG: Button label that unmutes a phone mic in the host roster. #}
+      phoneMicUnmute: {{ _("Unmute") | tojson }},
+      // {# MSG: Short label marking that noise cancellation is on in the host roster. #}
+      phoneMicNcOn: {{ _("Noise cancellation on") | tojson }},
+      // {# MSG: Short label marking that noise cancellation is off in the host roster. #}
+      phoneMicNcOff: {{ _("Noise cancellation off") | tojson }},
+      // {# MSG: Placeholder shown in the host roster when no phone microphones are active. #}
+      phoneMicRosterEmpty: {{ _("No phone mics are active.") | tojson }}
     };
 
     function getSemitonesLabel(value) {
@@ -595,6 +648,83 @@
 
     });
   </script>
+  {% if phone_mic_available %}
+  <script>
+    // Phone microphone control. The navbar item and dialog live outside the SPA
+    // content area, so they survive navigation; the client is created once by
+    // initPhoneMic and reused. Handlers are delegated and namespaced so a re-run
+    // of this script cannot stack duplicates.
+    $(function () {
+      if (!window.PhoneMic) return;
+      var t = window.translations;
+      var client = window.PhoneMic.initPhoneMic({ translations: t });
+      if (!client) return;
+
+      function statusLabel(view) {
+        if (view.status === "live") return t.phoneMicStatusLive;
+        if (view.status === "muted") return t.phoneMicStatusMuted;
+        if (view.status === "connecting") return t.phoneMicStatusConnecting;
+        if (view.status === "interrupted") return t.phoneMicStatusInterrupted;
+        return t.phoneMicStatusOff;
+      }
+
+      function render(view) {
+        var $nav = $("#phone-mic-nav");
+        $("#phone-mic-nav-status").text(statusLabel(view));
+        $nav.removeClass("has-text-success has-text-warning has-text-danger has-text-grey");
+        if (view.status === "live") $nav.addClass("has-text-success");
+        else if (view.status === "muted") $nav.addClass("has-text-danger");
+        else if (view.status === "connecting" || view.status === "interrupted") $nav.addClass("has-text-warning");
+        else $nav.addClass("has-text-grey");
+
+        $("#phone-mic-status").text(statusLabel(view));
+        if (view.message) $("#phone-mic-message").text(view.message).show();
+        else $("#phone-mic-message").hide();
+        if (view.notice) $("#phone-mic-notice").text(view.notice).show();
+        else $("#phone-mic-notice").hide();
+
+        var $name = $("#phone-mic-name");
+        if (document.activeElement !== $name[0] && $name.val() !== view.displayName) {
+          $name.val(view.displayName);
+        }
+        $("#phone-mic-nc").prop("checked", view.noiseCancellation);
+
+        var $toggle = $("#phone-mic-toggle");
+        $toggle.text(view.active ? t.phoneMicDisableAction : t.phoneMicEnableAction);
+        $toggle.prop("disabled", !view.supported && !view.active);
+
+        var $hint = $("#phone-mic-unsupported");
+        if (!view.supported && !view.active) {
+          $hint.text(view.capabilityReason === "insecure" ? t.phoneMicHttpsHelp : t.phoneMicUnsupported).show();
+        } else {
+          $hint.hide();
+        }
+      }
+
+      client.onUpdate = render;
+      render(client.view());
+
+      $(document).off(".phonemic");
+      $(document).on("click.phonemic", "#phone-mic-nav", function (e) {
+        e.preventDefault();
+        $("#phone-mic-modal").addClass("is-active");
+      });
+      $(document).on("click.phonemic", "#phone-mic-modal .modal-background, #phone-mic-modal .delete", function () {
+        $("#phone-mic-modal").removeClass("is-active");
+      });
+      $(document).on("click.phonemic", "#phone-mic-toggle", function () {
+        if (client.status === "off") client.enable();
+        else client.disable();
+      });
+      $(document).on("change.phonemic", "#phone-mic-nc", function () {
+        client.setNoiseCancellation($(this).is(":checked"));
+      });
+      $(document).on("click.phonemic", "#phone-mic-name-save", function () {
+        client.setDisplayName($("#phone-mic-name").val());
+      });
+    });
+  </script>
+  {% endif %}
   {% block scripts %}
   {% endblock %}
 </head>
@@ -730,6 +860,15 @@
           <span class="singer-avatar"><i class="ph ph-user-circle"></i></span>
           <span class="is-truncated">{% trans %}Join in{% endtrans %}</span>
         </a>
+        {% if phone_mic_available %}
+        {# Always-visible self control: a phone checks its own mic state here. The
+           label hides under 1088px (the shared navbar rule), leaving the icon. #}
+        <a id="phone-mic-nav" class="navbar-item has-text-grey" href="#" role="button"
+          aria-label="{% trans %}Phone mic{% endtrans %}" title="{% trans %}Phone mic{% endtrans %}">
+          <span class="icon"><i class="ph ph-microphone"></i></span>
+          <span class="is-truncated" id="phone-mic-nav-status">{% trans %}Mic off{% endtrans %}</span>
+        </a>
+        {% endif %}
         <a role="button" class="navbar-burger" aria-label="menu" aria-expanded="false">
           {# Bulma 1.x's burger needs four bars: the first two stack in the centre
              and rotate into the close (X), the third and fourth are the top and
@@ -806,6 +945,42 @@
       </div>
       {% endfor %}
     </div>
+
+    {% if phone_mic_available %}
+    <div class="modal" id="phone-mic-modal">
+      <div class="modal-background"></div>
+      <div class="modal-card">
+        <header class="modal-card-head">
+          <p class="modal-card-title">{% trans %}Phone mic{% endtrans %}</p>
+          <button class="delete" aria-label="{% trans %}Close{% endtrans %}"></button>
+        </header>
+        <section class="modal-card-body">
+          <p id="phone-mic-status" class="mb-3"></p>
+          <p id="phone-mic-message" class="has-text-danger is-size-7 mb-3" style="display: none;"></p>
+          <p id="phone-mic-notice" class="has-text-warning is-size-7 mb-3" style="display: none;"></p>
+          <div class="field">
+            <label class="label" for="phone-mic-name">{% trans %}Mic name{% endtrans %}</label>
+            <div class="field has-addons">
+              <div class="control is-expanded">
+                <input id="phone-mic-name" class="input" type="text" maxlength="30">
+              </div>
+              <div class="control">
+                <button id="phone-mic-name-save" class="button">{% trans %}Save{% endtrans %}</button>
+              </div>
+            </div>
+          </div>
+          <label class="checkbox">
+            <input id="phone-mic-nc" type="checkbox">
+            {% trans %}Noise cancellation{% endtrans %}
+          </label>
+          <p id="phone-mic-unsupported" class="has-text-warning is-size-7 mt-3" style="display: none;"></p>
+        </section>
+        <footer class="modal-card-foot is-justify-content-flex-end">
+          <button id="phone-mic-toggle" class="button is-primary">{% trans %}Turn on mic{% endtrans %}</button>
+        </footer>
+      </div>
+    </div>
+    {% endif %}
 
     <div class="box" style="margin-top: 5px;">
       {# Written once here rather than per page: the heading is chrome, and its

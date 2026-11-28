@@ -31,6 +31,8 @@ from pikaraoke.lib.karaoke_database import KaraokeDatabase
 from pikaraoke.lib.keep_awake import KeepAwake
 from pikaraoke.lib.library_scanner import LibraryScanner, ScanResult
 from pikaraoke.lib.network import get_ip
+from pikaraoke.lib.phone_mic_manager import PhoneMicManager
+from pikaraoke.lib.phone_mic_mixer import PhoneMicMixer, create_output
 from pikaraoke.lib.play_history_manager import PlayHistoryManager
 from pikaraoke.lib.playback_controller import PlaybackController
 from pikaraoke.lib.preference_manager import PreferenceManager
@@ -124,6 +126,8 @@ class Karaoke:
         disable_score: bool | None = None,
         enable_fair_queue: bool | None = None,
         enable_mic_passthrough: bool | None = None,
+        enable_phone_mic: bool | None = None,
+        enable_https: bool | None = None,
         hide_notifications: bool | None = None,
         hide_overlay: bool | None = None,
         hide_logo: bool | None = None,
@@ -207,11 +211,14 @@ class Karaoke:
 
         logging.info("PiKaraoke version: " + VERSION)
 
+
         # Set non-preference attributes (not stored in config)
         self.port = port
         self.hide_splash_screen = hide_splash_screen
         # Experimental launch-only gate: must be re-passed each run, never persisted to config.
         self.enable_mic_passthrough = enable_mic_passthrough
+        self.enable_phone_mic = enable_phone_mic
+        self.enable_https = enable_https
         self.download_path = download_path
         self.log_level = log_level
         self.youtubedl_proxy = youtubedl_proxy
@@ -287,6 +294,7 @@ class Karaoke:
         self._relay_to_browser("sync_started")
         self._relay_to_browser("sync_finished")
 
+
         # Initialize microphone manager for server-side mic passthrough
         self.sound_manager = SoundManager(
             preferences=self.preferences,
@@ -294,6 +302,16 @@ class Karaoke:
             enabled=self.enable_mic_passthrough,
         )
         self.sound_manager.start()
+
+        # Phone microphone streaming (experimental, launch-only). Zero cost when
+        # the flag is off: no mixer thread starts and enables are refused.
+        phone_mic_mixer = PhoneMicMixer(create_output()) if self.enable_phone_mic else None
+        self.phone_mic_manager = PhoneMicManager(
+            socketio=self.socketio,
+            mixer=phone_mic_mixer,
+            enabled=bool(self.enable_phone_mic),
+        )
+
 
         # Initialize queue manager
         self.queue_manager = QueueManager(
@@ -329,6 +347,7 @@ class Karaoke:
             ),
         )
 
+
         # Initialize and start download manager
         self.download_manager = DownloadManager(
             events=self.events,
@@ -351,6 +370,7 @@ class Karaoke:
             logging.info("No existing database found, scanning song directory")
             result = self._scanner.scan(self.download_path)
             self._apply_scan_result(result)
+
 
     def _apply_scan_result(self, result: ScanResult) -> None:
         """Update SongList and emit notifications after a scan."""
@@ -435,7 +455,8 @@ class Karaoke:
         in case the network is still initializing at startup.
 
         Returns:
-            URL string in format http://ip:port
+            URL string in format scheme://ip:port, where the scheme is https when
+            the server is serving TLS (so a QR-scanned phone lands on a secure context).
         """
         if self.is_raspberry_pi:
             # retry in case pi is still starting up
@@ -460,10 +481,11 @@ class Karaoke:
             logging.debug("Overriding URL with " + self.url_override)
             url = self.url_override
         else:
+            scheme = "https" if self.enable_https else "http"
             if self.prefer_hostname:
-                url = f"http://{socket.getfqdn().lower()}:{self.port}"
+                url = f"{scheme}://{socket.getfqdn().lower()}:{self.port}"
             else:
-                url = f"http://{self.ip}:{self.port}"
+                url = f"{scheme}://{self.ip}:{self.port}"
 
         if self.url_override is None:
             return append_base_path_to_url(url, self.url_base_path)
@@ -778,6 +800,7 @@ class Karaoke:
     def stop(self) -> None:
         """Stop the karaoke run loop."""
         self.sound_manager.stop()
+        self.phone_mic_manager.stop()
         self._keep_awake.stop()
         self.running = False
 
