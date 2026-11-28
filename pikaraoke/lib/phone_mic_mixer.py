@@ -10,6 +10,7 @@ backend writes are blocking and must not stall the event loop.
 """
 
 import logging
+import math
 import shutil
 import struct
 import subprocess
@@ -35,9 +36,10 @@ CHANNELS_OUT = 2
 # Jitter and drift control: a stream prebuffers before it starts playing, then
 # consumes at a rate nudged toward keeping TARGET_FILL_MS buffered, so the
 # phone's capture clock and the host's output clock can drift without starving
-# the output or piling up latency.
-PREBUFFER_MS = 60
-TARGET_FILL_MS = 100
+# the output or piling up latency. Mic monitoring is delay-sensitive, so both
+# stay small; an underrun costs one PREBUFFER_MS gap, not a growing offset.
+PREBUFFER_MS = 40
+TARGET_FILL_MS = 50
 DRIFT_GAIN = 0.1
 DRIFT_MAX = 0.03
 
@@ -99,24 +101,114 @@ class PhoneMicOutput:
         raise NotImplementedError
 
 
+class _StereoResampler:
+    """Streaming linear resampler for int16 stereo PCM between two fixed rates.
+
+    The mixer always produces 44.1 kHz, but rate-locked device drivers (e.g.
+    virtual-surround headsets) accept only their own default rate, so the output
+    adapter converts. Position carries across process() calls with a one-frame
+    tail, keeping the output continuous.
+    """
+
+    def __init__(self, ratio: float) -> None:
+        self._step = 1.0 / ratio
+        self._pos = 0.0
+        self._tail = (0, 0)
+
+    def process(self, pcm: bytes) -> bytes:
+        frame_count = len(pcm) // 4
+        if frame_count == 0:
+            return b""
+        samples = struct.unpack(f"<{2 * frame_count}h", pcm[: frame_count * 4])
+        out: list[int] = []
+        pos = self._pos
+        step = self._step
+        tail = self._tail
+        while pos < frame_count - 1:
+            i0 = math.floor(pos)
+            frac = pos - i0
+            if i0 < 0:
+                a, b = tail, samples[0:2]
+            else:
+                a = samples[2 * i0 : 2 * i0 + 2]
+                b = samples[2 * i0 + 2 : 2 * i0 + 4]
+            out.append(int(a[0] + (b[0] - a[0]) * frac))
+            out.append(int(a[1] + (b[1] - a[1]) * frac))
+            pos += step
+        self._pos = pos - frame_count
+        self._tail = (samples[-2], samples[-1])
+        return struct.pack(f"<{len(out)}h", *out)
+
+
 class SoundDeviceOutput(PhoneMicOutput):
-    """Blocking PortAudio output stream (Windows/macOS, and Linux when present)."""
+    """Blocking PortAudio output stream (Windows/macOS, and Linux when present).
+
+    Opens at the chosen device's default rate when that differs from the mixer's
+    44.1 kHz - the one rate rate-locked drivers always accept - and resamples
+    on write.
+    """
 
     paced_by_write = True
 
     def __init__(self) -> None:
         self._stream = None
+        self._resampler: _StereoResampler | None = None
 
     def open(self) -> None:
+        device = self._preferred_device()
+        rate = self._device_rate(device)
         self._stream = sd.RawOutputStream(
-            samplerate=SAMPLE_RATE_OUT,
+            samplerate=rate,
             channels=CHANNELS_OUT,
             dtype="int16",
+            device=device,
+            latency="low",
         )
+        if rate == SAMPLE_RATE_OUT:
+            self._resampler = None
+        else:
+            self._resampler = _StereoResampler(rate / SAMPLE_RATE_OUT)
         self._stream.start()
+        latency_s = getattr(self._stream, "latency", 0) or 0
+        logging.info("Phone mic output latency: %.0f ms (%d Hz)", latency_s * 1000, rate)
+
+    @staticmethod
+    def _preferred_device() -> int | None:
+        """The default output device of the WASAPI host API, if one exists.
+
+        PortAudio's default output device on Windows is usually an MME device
+        whose suggested latency runs to hundreds of milliseconds; the same
+        physical default device on WASAPI buffers far less.
+        """
+        if sd is None:
+            return None
+        try:
+            for api in sd.query_hostapis():
+                if "wasapi" in str(api.get("name", "")).lower():
+                    device = api.get("default_output_device", -1)
+                    if isinstance(device, int) and device >= 0:
+                        return device
+        except (OSError, RuntimeError, sd.PortAudioError):
+            pass
+        return None
+
+    @staticmethod
+    def _device_rate(device: int | None) -> int:
+        """The device's default rate, or the mixer's when it cannot be queried."""
+        if device is None or sd is None:
+            return SAMPLE_RATE_OUT
+        try:
+            rate = float(sd.query_devices(device)["default_samplerate"])
+            if rate > 0:
+                return int(rate)
+        except (OSError, RuntimeError, sd.PortAudioError, KeyError, TypeError, ValueError):
+            pass
+        return SAMPLE_RATE_OUT
 
     def write(self, pcm: bytes) -> None:
         if self._stream is not None:
+            if self._resampler is not None:
+                pcm = self._resampler.process(pcm)
             self._stream.write(pcm)
 
     def close(self) -> None:
@@ -208,7 +300,7 @@ class PhoneMicMixer:
     """Mixes every attached phone mic into one shared output stream.
 
     A 20 ms tick pops one frame worth of samples from each stream's ring buffer
-    (jitter- and drift-compensated), resamples 16 kHz to 48 kHz, applies the
+    (jitter- and drift-compensated), resamples to the output tick, applies the
     stream's volume and host-mute gate, sums all streams and writes one int16
     stereo block to the backend.
     """

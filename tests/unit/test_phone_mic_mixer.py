@@ -77,7 +77,7 @@ def make_stream(mic_id="mic", volume=100, sensitivity=100, status=MicStatus.LIVE
         sensitivity=sensitivity,
     )
     if samples is not None:
-        # Four frames = 80 ms, past the 60 ms prebuffer, so one tick consumes.
+        # Four frames = 80 ms, past the 40 ms prebuffer, so one tick consumes.
         for _ in range(4):
             stream.buffer.push(struct.pack(f"<{len(samples)}h", *samples))
     return stream
@@ -142,9 +142,8 @@ def test_stream_waits_for_the_prebuffer():
     stream = make_stream("a")
     mixer.attach(stream)
     stream.buffer.push(frame(1000))
-    stream.buffer.push(frame(1000))
 
-    # 40 ms buffered is under the 60 ms prebuffer: silence this tick.
+    # 20 ms buffered is under the 40 ms prebuffer: silence this tick.
     assert set(unpack(mixer.mix_once())) == {0}
 
     stream.buffer.push(frame(1000))
@@ -162,7 +161,7 @@ def test_overfull_buffer_is_drained_faster():
 
     mixer.mix_once()
 
-    # 500 ms buffered vs a 100 ms target saturates the +3% drift clamp:
+    # 500 ms buffered vs a 50 ms target saturates the +3% drift clamp:
     # round(882 * 1.03) = 908 samples consumed of the 22050 buffered.
     assert stream.buffer.buffered_samples() == 22050 - 908
 
@@ -177,7 +176,7 @@ def test_underrun_re_arms_the_prebuffer():
 
     # A short Wi-Fi burst stays silent until the prebuffer refills.
     stream.buffer.push(frame(1000))
-    stream.buffer.push(frame(1000))
+
     assert set(unpack(mixer.mix_once())) == {0}
 
     stream.buffer.push(frame(1000))
@@ -444,3 +443,199 @@ def test_create_output_none_when_unavailable(monkeypatch):
     monkeypatch.setattr(phone_mic_mixer, "_HAS_PACAT", False)
 
     assert create_output() is None
+
+
+def test_sound_device_output_prefers_wasapi(monkeypatch):
+    if phone_mic_mixer.sd is None:
+        pytest.skip("sounddevice not installed")
+
+    monkeypatch.setattr(
+        phone_mic_mixer.sd,
+        "query_hostapis",
+        lambda: [
+            {"name": "MME", "default_output_device": 0},
+            {"name": "Windows WASAPI", "default_output_device": 5},
+        ],
+    )
+
+    assert phone_mic_mixer.SoundDeviceOutput._preferred_device() == 5
+
+
+def test_sound_device_output_defaults_without_wasapi(monkeypatch):
+    if phone_mic_mixer.sd is None:
+        pytest.skip("sounddevice not installed")
+
+    monkeypatch.setattr(
+        phone_mic_mixer.sd,
+        "query_hostapis",
+        lambda: [{"name": "MME", "default_output_device": 0}],
+    )
+
+    assert phone_mic_mixer.SoundDeviceOutput._preferred_device() is None
+
+
+def test_preferred_device_survives_a_query_error(monkeypatch):
+    if phone_mic_mixer.sd is None:
+        pytest.skip("sounddevice not installed")
+
+    def raise_portaudio_error():
+        raise phone_mic_mixer.sd.PortAudioError("no devices")
+
+    monkeypatch.setattr(phone_mic_mixer.sd, "query_hostapis", raise_portaudio_error)
+
+    assert phone_mic_mixer.SoundDeviceOutput._preferred_device() is None
+
+
+def test_sound_device_output_requests_low_latency(monkeypatch):
+    if phone_mic_mixer.sd is None:
+        pytest.skip("sounddevice not installed")
+
+    captured = {}
+
+    class FakeRawOutputStream:
+        latency = 0.03
+
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(phone_mic_mixer.sd, "RawOutputStream", FakeRawOutputStream)
+    monkeypatch.setattr(
+        phone_mic_mixer.SoundDeviceOutput, "_preferred_device", staticmethod(lambda: None)
+    )
+
+    output = phone_mic_mixer.SoundDeviceOutput()
+    output.open()
+    output.close()
+
+    assert captured["latency"] == "low"
+    assert captured["device"] is None
+    assert captured["samplerate"] == phone_mic_mixer.SAMPLE_RATE_OUT
+    assert output._resampler is None
+
+
+def test_sound_device_output_opens_at_the_device_rate(monkeypatch):
+    if phone_mic_mixer.sd is None:
+        pytest.skip("sounddevice not installed")
+
+    captured = {}
+
+    class FakeRawOutputStream:
+        latency = 0.003
+
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(phone_mic_mixer.sd, "RawOutputStream", FakeRawOutputStream)
+    monkeypatch.setattr(
+        phone_mic_mixer.sd, "query_devices", lambda device: {"default_samplerate": 48000.0}
+    )
+    monkeypatch.setattr(
+        phone_mic_mixer.SoundDeviceOutput, "_preferred_device", staticmethod(lambda: 7)
+    )
+
+    output = phone_mic_mixer.SoundDeviceOutput()
+    output.open()
+    output.close()
+
+    assert captured["samplerate"] == 48000
+    assert captured["device"] == 7
+    assert output._resampler is not None
+
+
+def test_sound_device_output_resamples_on_write(monkeypatch):
+    if phone_mic_mixer.sd is None:
+        pytest.skip("sounddevice not installed")
+
+    written = []
+
+    class FakeRawOutputStream:
+        latency = 0.003
+
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def write(self, pcm):
+            written.append(pcm)
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(phone_mic_mixer.sd, "RawOutputStream", FakeRawOutputStream)
+    monkeypatch.setattr(
+        phone_mic_mixer.sd, "query_devices", lambda device: {"default_samplerate": 48000.0}
+    )
+    monkeypatch.setattr(
+        phone_mic_mixer.SoundDeviceOutput, "_preferred_device", staticmethod(lambda: 7)
+    )
+
+    output = phone_mic_mixer.SoundDeviceOutput()
+    output.open()
+    output.write(struct.pack("<8h", 0, 0, 1000, 1000, 2000, 2000, 3000, 3000))
+    output.close()
+
+    values = list(struct.unpack(f"<{len(written[0]) // 2}h", written[0]))
+    assert values == [0, 0, 918, 918, 1837, 1837, 2756, 2756]
+
+
+def test_device_rate_uses_the_devices_default(monkeypatch):
+    if phone_mic_mixer.sd is None:
+        pytest.skip("sounddevice not installed")
+
+    monkeypatch.setattr(
+        phone_mic_mixer.sd, "query_devices", lambda device: {"default_samplerate": 48000.0}
+    )
+
+    assert phone_mic_mixer.SoundDeviceOutput._device_rate(7) == 48000
+
+
+def test_device_rate_falls_back_without_a_device():
+    assert phone_mic_mixer.SoundDeviceOutput._device_rate(None) == phone_mic_mixer.SAMPLE_RATE_OUT
+
+
+def test_resampler_interpolates_between_frames():
+    resampler = phone_mic_mixer._StereoResampler(2.0)
+    pcm = struct.pack("<8h", 0, 0, 1000, 1000, 2000, 2000, 3000, 3000)
+
+    out = resampler.process(pcm)
+
+    values = list(struct.unpack(f"<{len(out) // 2}h", out))
+    assert values == [0, 0, 500, 500, 1000, 1000, 1500, 1500, 2000, 2000, 2500, 2500]
+
+
+def test_resampler_preserves_constants_and_the_output_rate():
+    resampler = phone_mic_mixer._StereoResampler(48000 / 44100)
+    frames_in = 0
+    frames_out = 0
+
+    for _ in range(100):
+        out = resampler.process(struct.pack("<4h", 1000, -1000, 1000, -1000))
+        frames_in += 2
+        frames_out += len(out) // 4
+        if out:
+            assert set(struct.unpack(f"<{len(out) // 2}h", out)) == {1000, -1000}
+
+    assert abs(frames_out - frames_in * 48000 / 44100) <= 1

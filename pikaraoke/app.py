@@ -30,6 +30,10 @@ from pikaraoke.lib.current_app import favourite_paths, get_karaoke_instance, is_
 from pikaraoke.lib.ffmpeg import is_ffmpeg_installed
 from pikaraoke.lib.file_resolver import delete_tmp_dir
 from pikaraoke.lib.get_platform import get_platform, has_js_runtime, is_windows
+from pikaraoke.lib.https_redirect_server import (
+    HttpRedirectingWSGIServer,
+    TlsGuardingWSGIServer,
+)
 from pikaraoke.lib.login_throttle import LoginThrottle
 from pikaraoke.lib.singer_manager import SINGER_NAME_MAX_LENGTH
 from pikaraoke.lib.song_manager import SongManager
@@ -40,7 +44,6 @@ from pikaraoke.routes.socket_events import setup_socket_events
 
 _ = flask_babel.gettext
 
-from gevent.pywsgi import WSGIServer
 
 args = parse_pikaraoke_args()
 socketio_path = f"{args.base_path}/socket.io" if args.base_path else "/socket.io"
@@ -319,7 +322,6 @@ def main() -> None:
     with app.app_context():
         app.config["KARAOKE_INSTANCE"] = k
 
-
     # Wire download events to SocketIO broadcasts with app context
     from pikaraoke.lib.current_app import broadcast_event
 
@@ -367,9 +369,9 @@ def main() -> None:
     # lookup it otherwise runs at startup, which can hang for a long time on hosts
     # without working reverse DNS (observed hanging PiKaraoke launch on macOS).
     server_kwargs: dict[str, str] = {}
+    https_redirect_kwargs: dict[str, str] = {}
     if args.enable_https:
         from pikaraoke.lib.ssl_cert import SslCertError, ensure_certificate
-
 
         try:
             certfile, keyfile = ensure_certificate(args.ssl_certfile, args.ssl_keyfile)
@@ -377,17 +379,22 @@ def main() -> None:
             logging.error("HTTPS is enabled but no certificate is available: %s", error)
             sys.exit(1)
         server_kwargs = {"keyfile": keyfile, "certfile": certfile}
+        # Phones often arrive over plain http:// (typed IP or stale bookmark); the
+        # redirecting server answers those instead of failing the TLS handshake.
+        https_redirect_kwargs = {"https_redirect_url": k.get_url().rstrip("/") + "/"}
         logging.info(
             "Serving over HTTPS with a self-signed certificate. On each phone, accept "
             "the browser's certificate warning once; the microphone needs a secure context."
         )
 
-    server = WSGIServer(
+    server_class = HttpRedirectingWSGIServer if args.enable_https else TlsGuardingWSGIServer
+    server = server_class(
         ("0.0.0.0", int(args.port)),
         app,
         log=None,
         error_log=logging.getLogger(),
         environ={"SERVER_NAME": k.ip},
+        **https_redirect_kwargs,
         **server_kwargs,
     )
     server.start()

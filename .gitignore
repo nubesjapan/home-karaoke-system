@@ -28,3 +28,6 @@ coverage/
 
 # Script output
 scripts/itunes_report.csv
+
+# Bugfix output
+.bugfix/
